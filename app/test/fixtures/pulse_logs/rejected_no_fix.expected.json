@@ -1,0 +1,6 @@
+{
+ "error": "No pulse records with a valid time and position.",
+ "warning": "",
+ "rows": [],
+ "note": "A bench log: every position 0, 0, so nothing is usable."
+}

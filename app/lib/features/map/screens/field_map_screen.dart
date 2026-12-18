@@ -1,0 +1,316 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+
+import '../../../core/theme/new_look.dart';
+import '../../logs/flight_layers.dart';
+import '../../logs/flights_screen.dart';
+import '../../offline/screens/offline_maps_screen.dart';
+import '../models/offline_region.dart';
+import '../services/desktop_map_gestures.dart';
+import '../services/tile_fetch_health.dart';
+import '../services/tile_sources.dart';
+import '../state/offline_regions.dart';
+import '../widgets/base_map_layers.dart';
+import '../widgets/map_furniture.dart';
+import '../widgets/map_glass.dart';
+import '../widgets/map_ink.dart';
+
+/// The app's main screen for now: an edge-to-edge map laid out the way
+/// TriTrack's Map is (TriTrack `lib/features/map/screens/map_screen.dart` at
+/// commit 90967b6), with only the controls that make sense before any pulse
+/// log is open.
+///
+/// Written for this app, not copied: TriTrack's screen is tied to its
+/// projects, observations, GPS and state management. The placement follows
+/// it, every size comes from TriTrack's [NewLook], and every control is one
+/// of TriTrack's own widgets (`map_furniture.dart`, `map_glass.dart`):
+///
+/// - top left: the Terrain / Satellite switch, 6 below the status bar, with
+///   the tiles-not-arriving notice and the north arrow (only when the map is
+///   turned) in a column under it;
+/// - top right: the column of round buttons: Flights, which opens the list
+///   of copied TagTracker log folders, and Saved maps, which downloads map
+///   areas for use with no connection.
+///   TriTrack's Layers, Measure and My Location buttons belong to TriTrack's
+///   data or need GPS. Pulse log controls will go here;
+/// - bottom: the scale bar at the left, and the map credit on one line under
+///   it;
+/// - the dark fades at the top and bottom edges, so the status bar and the
+///   credit read over any imagery.
+///
+/// The map is drawn as TriTrack draws it (`BasemapLayers`): Esri's online
+/// map while its tiles arrive, and the saved MapTiler map when they do not
+/// and a saved area is in view. TriTrack shows USGS's maps online inside the
+/// United States; this app uses Esri everywhere, to keep one online provider.
+class FieldMapScreen extends StatefulWidget {
+  const FieldMapScreen({super.key});
+
+  /// Where the map opens until there is a flight to show: Flagstaff.
+  static const initialCenter = LatLng(35.1983, -111.6513);
+  static const initialZoom = 13.0;
+
+  @override
+  State<FieldMapScreen> createState() => _FieldMapScreenState();
+}
+
+class _FieldMapScreenState extends State<FieldMapScreen> {
+  final _mapController = MapController();
+  TileCategory _category = TileCategory.satellite;
+  double _rotation = 0;
+  LatLng _center = FieldMapScreen.initialCenter;
+  double _zoom = FieldMapScreen.initialZoom;
+
+  /// The flight on the map, or null before one is opened.
+  FlightView? _flight;
+
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openFlights() async {
+    final opened = await Navigator.of(context).push<OpenedFlight>(
+      MaterialPageRoute(builder: (_) => const FlightsScreen()),
+    );
+    if (opened == null || !mounted) return;
+    final showPath = await FlightPathSetting.load();
+    var view = FlightView(
+      flight: opened,
+      tag: FlightView.defaultTag(opened.read),
+      showPath: showPath,
+    );
+    if (!mounted) return;
+    setState(() => _flight = view);
+    _mapController.fitCamera(fitFlight(view));
+    // The telemetry path follows once read (off the main isolate).
+    final telemetry =
+        await TelemetryPath.forLog(opened.folder, opened.log.file);
+    if (!mounted || !identical(_flight?.flight, opened)) return;
+    view = _flight!.copyWith(telemetry: telemetry);
+    setState(() => _flight = view);
+    if (telemetry.hasPath) _mapController.fitCamera(fitFlight(view));
+  }
+
+  Future<void> _openFlightSheet() async {
+    final view = _flight;
+    if (view == null) return;
+    final changed = await showFlightSheet(context, view);
+    if (changed != null && mounted) {
+      setState(() => _flight = changed);
+      if (changed.showPath != view.showPath) {
+        await FlightPathSetting.save(changed.showPath);
+      }
+    }
+  }
+
+  void _openSavedMaps() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => OfflineMapsScreen(
+          category: _category,
+          initialCenter: _center,
+          initialZoom: _zoom,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final insets = MediaQuery.paddingOf(context);
+    final topBase = insets.top + NewLook.mapControlsBelowStatusBar;
+    final bottomBase = insets.bottom;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // White status bar icons over the dark top fade, as on TriTrack's Map.
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        body: Stack(
+          key: const ValueKey('main-map'),
+          children: [
+            DesktopTrackpadZoom(
+              mapController: _mapController,
+              child: FlutterMap(
+                mapController: _mapController,
+                options: MapOptions(
+                  initialCenter: FieldMapScreen.initialCenter,
+                  initialZoom: FieldMapScreen.initialZoom,
+                  minZoom: 2,
+                  maxZoom: mapMaxZoom,
+                  // TriTrack's: past Web Mercator's latitude limit the scale
+                  // bar's maths returns NaN.
+                  cameraConstraint: const CameraConstraint.containLatitude(
+                    85.05112878,
+                    -85.05112878,
+                  ),
+                  interactionOptions: mapInteractionOptions(),
+                  onMapEvent: (event) => setState(() {
+                    _rotation = event.camera.rotation;
+                    _center = event.camera.center;
+                    _zoom = event.camera.zoom;
+                  }),
+                ),
+                children: [
+                  BasemapLayers(category: _category),
+                  if (_flight != null) ...flightLayers(_flight!),
+                ],
+              ),
+            ),
+            const Positioned(
+              key: ValueKey('map-top-fade'),
+              top: 0,
+              left: 0,
+              right: 0,
+              child: MapTopFade(),
+            ),
+            const Positioned(
+              key: ValueKey('map-bottom-fade'),
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: MapBottomFade(),
+            ),
+            Positioned(
+              key: const ValueKey('map-left-band'),
+              left: NewLook.mapControlInset,
+              top: topBase + NewLook.mapTypeSwitchHeight + NewLook.mapButtonGap,
+              right: NewLook.mapControlInset +
+                  NewLook.mapButtonSize +
+                  NewLook.mapButtonGap,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // The tag is the first control once a flight is open.
+                  if (_flight != null) ...[
+                    FlightTagPill(view: _flight!, onTap: _openFlightSheet),
+                    const SizedBox(height: 8),
+                    if (_flight!.snrRange != null) ...[
+                      SnrLegend(range: _flight!.snrRange!),
+                      const SizedBox(height: 8),
+                    ],
+                    if (_flight!.showPath) ...[
+                      FlightPathLabel(view: _flight!),
+                      const SizedBox(height: 8),
+                    ],
+                  ],
+                  const TilesNotLoadingBand(
+                    bannerKey: ValueKey('map-tiles-not-loading'),
+                    padding: EdgeInsets.only(bottom: 8),
+                  ),
+                  if (_rotation.abs() > 0.5) ...[
+                    MapNorthArrow(
+                      rotationDeg: _rotation,
+                      onTap: () => _mapController.rotate(0),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ],
+              ),
+            ),
+            Positioned(
+              key: const ValueKey('map-bottom-band'),
+              left: NewLook.mapControlInset,
+              right: NewLook.mapControlInset,
+              bottom: bottomBase + 6,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Align(
+                    alignment: Alignment.bottomLeft,
+                    child: IgnorePointer(
+                      child: Padding(
+                        padding: const EdgeInsets.all(2),
+                        child: MapScaleBar(
+                          latitude: _center.latitude,
+                          zoom: _zoom,
+                          ink: MapInk.forCategory(_category),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  BasemapCredit(
+                    category: _category,
+                    center: _center,
+                    visible: visibleBoundsOf(_mapController),
+                  ),
+                ],
+              ),
+            ),
+            Positioned(
+              key: const ValueKey('map-top-band'),
+              top: topBase,
+              left: NewLook.mapControlInset,
+              child: _SavedMapAware(
+                builder: (context, failing, regions) => MapTypeToggle(
+                  category: _category,
+                  // TriTrack's mark on the switch when the saved map is what
+                  // is drawn (task 11.394 item 6).
+                  savedMapShowing: savedMapShown(
+                    basemapChoiceFor(
+                      category: _category,
+                      regions: regions,
+                      center: _center,
+                      visible: visibleBoundsOf(_mapController),
+                      tilesArriving: !failing,
+                    ),
+                  ),
+                  onChanged: (c) => setState(() => _category = c),
+                ),
+              ),
+            ),
+            Positioned(
+              key: const ValueKey('map-right-controls'),
+              right: NewLook.mapControlInset,
+              top: topBase,
+              child: Column(
+                children: [
+                  MapRoundButton(
+                    key: const ValueKey('map-flights-button'),
+                    tooltip: 'Flights',
+                    icon: const Icon(Icons.folder_open_outlined),
+                    onPressed: _openFlights,
+                  ),
+                  const SizedBox(height: NewLook.mapButtonGap),
+                  MapRoundButton(
+                    key: const ValueKey('map-saved-maps-button'),
+                    tooltip: 'Saved maps',
+                    icon: const Icon(Icons.download_for_offline_outlined),
+                    onPressed: _openSavedMaps,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Rebuilds when tiles stop or start arriving and when the saved areas
+/// change: what decides whether the saved map is drawn.
+class _SavedMapAware extends StatelessWidget {
+  const _SavedMapAware({required this.builder});
+
+  final Widget Function(
+    BuildContext context,
+    bool failing,
+    List<OfflineRegion> regions,
+  ) builder;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: TileFetchHealth.instance.failing,
+        builder: (context, failing, _) =>
+            ValueListenableBuilder<List<OfflineRegion>>(
+          valueListenable: OfflineRegions.instance,
+          builder: (context, regions, _) => builder(context, failing, regions),
+        ),
+      );
+}

@@ -1,0 +1,6 @@
+{
+ "error": "No pulse records with a valid time and position.",
+ "warning": "",
+ "rows": [],
+ "note": "No header, 19 columns with noise_psd missing (2023, before the noise column): latitude falls in column 13 and every row is rejected. Michael, 2026-12-18: these are not supported."
+}
