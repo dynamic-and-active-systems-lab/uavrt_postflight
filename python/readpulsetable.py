@@ -20,11 +20,32 @@ naive CSV reader turns those into "pulses" carrying a latitude in the tag_id
 column and no position, which corrupts the tag list and any local frame
 anchored on the first row. They are dropped here, along with records missing a
 time or a usable fix.
+
+Since 2026 TagTracker also writes a second pulse record, type 20, in its
+rotation modes (the Python detector; its default mode): 23 fields, "20,
+collection_id, slice_id, tag_id, frequency_hz, cycle_counter,
+start_time_seconds, predict_next_start_seconds, snr, score_ratio, signal_psd,
+noise_psd, detection_status, confirmed_status, rate_state, candidate_id,
+latitude, longitude, altitude_rel, roll_deg, pitch_deg, yaw_deg,
+antenna_offset". Read positionally as a type-7 row it would put the
+collection number in tag_id and the wrong values in the position columns, so
+type-20 rows are read by their own positions into the same 16 columns
+(bug fix, 2026-12-18). The columns a type-20 row has no counterpart for
+(stft_score, group_seq_counter, group_ind, group_snr) are NaN.
 """
 
 import numpy as np
 
 N_KEEP = 16
+
+# Record types that are pulses: 7 from uavrt_detection (Survey Detection),
+# 20 from the Python detector (the rotation modes).
+PULSE = 7
+PYTHON_PULSE = 20
+# Where a type-20 row keeps each of the 16 columns; None = it has none.
+_PYTHON_PULSE_FIELDS = (0, 3, 4, 6, 7, 8, None, None, None, None, 11, 12, 13,
+                        16, 17, 18)
+_PYTHON_PULSE_MIN = 19   # through altitude_rel
 
 COLUMNS = (
     "command_id", "tag_id", "frequency_hz", "start_time_seconds",
@@ -102,7 +123,10 @@ def read_pulse_table(path):
                 values.append(float(field))
             except ValueError:
                 break
-        if len(values) >= N_KEEP:
+        if values and values[0] == PYTHON_PULSE and len(values) >= _PYTHON_PULSE_MIN:
+            rows.append([np.nan if i is None else values[i]
+                         for i in _PYTHON_PULSE_FIELDS])
+        elif len(values) >= N_KEEP:
             rows.append(values[:N_KEEP])
     if not rows:
         raise PulseLogError(
@@ -110,9 +134,15 @@ def read_pulse_table(path):
 
     matrix = np.array(rows, dtype=float)
 
-    # Keep only the dominant record type.
-    ids, counts = np.unique(matrix[:, 0], return_counts=True)
-    matrix = matrix[matrix[:, 0] == ids[np.argmax(counts)]]
+    # Keep the pulses: every type-7 and type-20 row, which a log can mix
+    # (TagTracker logs whichever its mode receives). A log with neither keeps
+    # only its most common record type, as before.
+    pulses = (matrix[:, 0] == PULSE) | (matrix[:, 0] == PYTHON_PULSE)
+    if pulses.any():
+        matrix = matrix[pulses]
+    else:
+        ids, counts = np.unique(matrix[:, 0], return_counts=True)
+        matrix = matrix[matrix[:, 0] == ids[np.argmax(counts)]]
 
     # Then only rows with a usable time and a plausible fix.
     lat, lon = matrix[:, 13], matrix[:, 14]

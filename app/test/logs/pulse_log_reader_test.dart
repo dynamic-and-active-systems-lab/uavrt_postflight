@@ -89,6 +89,46 @@ void main() {
     expect(read.note, contains('no finite signal strength'));
   });
 
+  group('type-20 rows (the Python detector, TagTracker\'s rotation modes)', () {
+    PulseLogRead read(String name) => PulseLogReader.readBytes(
+        File('${dir.path}/$name.csv').readAsBytesSync());
+
+    test('are read by their own columns, with heading and slice kept', () {
+      final r = read('python_pulse_20_rotation');
+      expect(r.records, isNotEmpty);
+      for (final p in r.records) {
+        expect(p.isPythonPulse, isTrue);
+        expect(p.tagId, 7);
+        expect(p.lat, closeTo(35.1794, 1e-6));
+        expect(p.lon, closeTo(-111.6534, 1e-6));
+        expect(p.altRel, 60);
+        expect(p.raw.length, 23);
+        expect(p.collectionId, 1);
+        // Yaw steps 45 degrees a slice.
+        expect(p.yawDeg, p.sliceId * 45);
+        expect(p.values[6].isNaN, isTrue); // no stft_score in a type-20 row
+      }
+      expect({for (final p in r.records) p.sliceId}.length, 8);
+    });
+
+    test('a log mixing both types keeps every pulse of both', () {
+      final r = read('mixed_7_and_20');
+      final sevens = r.records.where((p) => !p.isPythonPulse).toList();
+      final twenties = r.records.where((p) => p.isPythonPulse).toList();
+      expect(sevens.length, 12);
+      expect(twenties.length, 16);
+      expect(r.tags, [7, 9]);
+      for (var i = 1; i < r.records.length; i++) {
+        expect(r.records[i].startTimeSeconds,
+            greaterThanOrEqualTo(r.records[i - 1].startTimeSeconds));
+      }
+      // A type-7 row's attitude is in its own columns.
+      expect(sevens.first.raw.length, 20);
+      expect(sevens.first.yawDeg, sevens.first.raw[18]);
+      expect(sevens.first.collectionId.isNaN, isTrue);
+    });
+  });
+
   test('heartbeat rows are left out and said', () {
     final read = PulseLogReader.readBytes(
         File('${dir.path}/heartbeat_rows.csv').readAsBytesSync());

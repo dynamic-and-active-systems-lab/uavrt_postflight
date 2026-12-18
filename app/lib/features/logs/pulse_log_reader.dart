@@ -29,10 +29,30 @@ import 'dart:typed_data';
 ///
 /// It does not care which file it is given: a `Pulse-*.csv` and a
 /// `Rotation-*.csv` are the same format.
+///
+/// **Two pulse record types, both kept** (the Python's bug fix of
+/// 2026-12-18): type 7 from uavrt_detection (Survey Detection) and type 20
+/// from the Python detector (TagTracker's rotation modes, its default). A
+/// type-20 row has 23 fields in its own order and is read by its own
+/// positions into the same 16 columns ([pythonPulseFields]); the four it
+/// has no counterpart for (stft_score, group_seq_counter, group_ind,
+/// group_snr) are NaN. A log with neither type keeps its most common record
+/// type, as before. Every row's whole field list is kept too
+/// ([PulseRecord.raw]), for the heading and the slice a rotation needs.
 class PulseLogReader {
   PulseLogReader._();
 
   static const int nKeep = 16;
+
+  /// The pulse record types.
+  static const double pulse = 7;
+  static const double pythonPulse = 20;
+
+  /// Where a type-20 row keeps each of the 16 columns; null when it has none.
+  static const List<int?> pythonPulseFields = [
+    0, 3, 4, 6, 7, 8, null, null, null, null, 11, 12, 13, 16, 17, 18,
+  ];
+  static const int _pythonPulseMin = 19; // through altitude_rel
 
   /// The 16 columns kept, in order (the Python's `COLUMNS`).
   static const columns = [
@@ -102,6 +122,7 @@ class PulseLogReader {
     }
 
     var rows = <List<double>>[];
+    final rawOf = Expando<List<double>>();
     for (final line in body) {
       final values = <double>[];
       for (final field in line.split(',')) {
@@ -109,15 +130,34 @@ class PulseLogReader {
         if (v == null) break;
         values.add(v);
       }
-      if (values.length >= nKeep) rows.add(values.sublist(0, nKeep));
+      List<double>? row;
+      if (values.isNotEmpty &&
+          values[0] == pythonPulse &&
+          values.length >= _pythonPulseMin) {
+        row = [
+          for (final i in pythonPulseFields) i == null ? double.nan : values[i],
+        ];
+      } else if (values.length >= nKeep) {
+        row = values.sublist(0, nKeep);
+      }
+      if (row != null) {
+        rawOf[row] = List.unmodifiable(values);
+        rows.add(row);
+      }
     }
     if (rows.isEmpty) {
       throw const PulseLogException(
           'No complete pulse records found (rotation markers only?).');
     }
 
-    // Keep only the dominant record type: numpy's unique + argmax, so the
-    // smallest id wins a tie, and NaN ids count as one id, sorted last.
+    // Keep the pulses: every type-7 and type-20 row, which a log can mix.
+    final pulses = [
+      for (final r in rows)
+        if (r[0] == pulse || r[0] == pythonPulse) r,
+    ];
+    // A log with neither keeps its most common record type: numpy's unique +
+    // argmax, so the smallest id wins a tie, and NaN ids count as one id,
+    // sorted last.
     final counts = <double, int>{};
     var nanCount = 0;
     for (final r in rows) {
@@ -136,7 +176,9 @@ class PulseLogReader {
         bestCount = counts[id]!;
       }
     }
-    if (nanCount > bestCount) {
+    if (pulses.isNotEmpty) {
+      rows = pulses;
+    } else if (nanCount > bestCount) {
       rows = []; // NaN never equals itself, so numpy keeps nothing.
     } else {
       rows = [for (final r in rows) if (r[0] == best) r];
@@ -179,7 +221,7 @@ class PulseLogReader {
       return c != 0 ? c : a.$1.compareTo(b.$1);
     });
     return (
-      rows: [for (final e in indexed) PulseRecord(e.$2)],
+      rows: [for (final e in indexed) PulseRecord(e.$2, raw: rawOf[e.$2])],
       warning: warn,
     );
   }
@@ -234,11 +276,32 @@ class PulseLogReader {
 
 /// One pulse record: the 16 kept fields.
 class PulseRecord {
-  PulseRecord(List<double> values)
+  PulseRecord(List<double> values, {List<double>? raw})
       : values = List.unmodifiable(values),
+        raw = raw ?? List.unmodifiable(values),
         assert(values.length == PulseLogReader.nKeep);
 
+  /// The 16 columns, as the Python reader returns them.
   final List<double> values;
+
+  /// Every field of the row as written, in its own type's order.
+  final List<double> raw;
+
+  bool get isPythonPulse => commandId == PulseLogReader.pythonPulse;
+
+  double _rawAt(int i) => i < raw.length ? raw[i] : double.nan;
+
+  /// The drone's attitude and the antenna offset when the pulse arrived:
+  /// fields 17 to 20 of a type-7 row, 20 to 23 of a type-20 row; NaN in a
+  /// layout that has none.
+  double get rollDeg => _rawAt(isPythonPulse ? 19 : 16);
+  double get pitchDeg => _rawAt(isPythonPulse ? 20 : 17);
+  double get yawDeg => _rawAt(isPythonPulse ? 21 : 18);
+  double get antennaOffsetDeg => _rawAt(isPythonPulse ? 22 : 19);
+
+  /// Type 20 only (NaN otherwise): the rotation and heading slice it is from.
+  double get collectionId => isPythonPulse ? _rawAt(1) : double.nan;
+  double get sliceId => isPythonPulse ? _rawAt(2) : double.nan;
 
   double get commandId => values[0];
   double get tagId => values[1];

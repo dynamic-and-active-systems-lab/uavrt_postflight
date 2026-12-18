@@ -89,6 +89,38 @@ def pulse(tag, t, lat, lon, alt, snr, rng, confirmed=1, freq=None,
     return ", ".join(fields)
 
 
+def python_pulse(tag, t, lat, lon, alt, snr, rng, collection, slice_id,
+                 yaw, confirmed=1):
+    """A type-20 row, as TagTracker's _csvLogPythonPulse writes it."""
+    fields = ["20", str(collection), str(slice_id), str(tag),
+              str(148500000 + tag * 1000), str(rng.randint(1, 40)),
+              "%.6f" % t, "%.6f" % (t + 1.5), "%.6f" % snr,
+              "%.6f" % rng.uniform(1, 5), "%.7g" % rng.uniform(1e-10, 1e-8),
+              "%.7g" % rng.uniform(1e-11, 1e-9), "1", str(confirmed),
+              str(rng.randint(0, 3)), str(rng.randint(0, 9)),
+              "%.6f" % lat, "%.6f" % lon, "%.6f" % alt,
+              "%.6f" % rng.uniform(-3, 3), "%.6f" % rng.uniform(-3, 3),
+              "%.6f" % yaw, "%.6f" % 0.0]
+    return ", ".join(fields)
+
+
+def rotation(r, n_slices=8, per_slice=3, tags=(7,), start=1767100000.0,
+             collection=1):
+    """Pulses of one rotation over a point near NAU: yaw steps by slice."""
+    lat, lon = LAT0 + 0.0004, LON0 + 0.0006
+    rows, t = [], start
+    for sl in range(n_slices):
+        yaw = sl * 360.0 / n_slices
+        for _ in range(per_slice):
+            for tag in tags:
+                snr = 30 + 12 * math.cos(math.radians(yaw - 135)) + r.uniform(-2, 2)
+                rows.append(python_pulse(tag, t, lat, lon, 60.0, snr, r,
+                                         collection, sl, yaw,
+                                         confirmed=1 if r.random() > 0.2 else 0))
+                t += 1.6
+    return rows
+
+
 def signal(lat, lon, rng):
     """A made-up tag near the middle of the survey: stronger closer in."""
     d = math.hypot((lat - LAT0 - 0.0006) * 111320,
@@ -214,6 +246,30 @@ def make():
         "Rotation markers only.")
 
     logs["rejected_header_only"] = ([H_LATITUDE], "A header and nothing else.")
+
+    # Type-20 rows (TagTracker's rotation modes). Made after the others so
+    # their random numbers do not change.
+    r20 = random.Random(20261219)
+    logs["python_pulse_20_rotation"] = (
+        [H_LATITUDE, H_SLICE] + rotation(r20),
+        "Type-20 rows only, under both header lines, as a Rotation-N.csv from "
+        "the Python detector: one rotation of 8 heading slices, yaw by slice.")
+    mixed = body(6, r20, tail=4, start=1767100100.0)
+    rot = rotation(r20, n_slices=4, per_slice=2, tags=(7, 9),
+                   start=1767100105.0, collection=2)
+    merged = []
+    for i in range(max(len(mixed), len(rot))):
+        if i < len(rot):
+            merged.append(rot[i])
+        if i < len(mixed):
+            merged.append(mixed[i])
+    lat, lon, alt = track(1, r20)[0]
+    merged.insert(3, "10, %.6f, %.6f, %.6f" % (lat, lon, 2100.0))
+    merged.append("11, %.6f, %.6f, %.6f" % (lat, lon, 2100.0))
+    logs["mixed_7_and_20"] = (
+        [H_LATITUDE, H_SLICE] + merged,
+        "Type-7 and type-20 rows mixed in one pulse log, with rotation "
+        "markers: every pulse of both kinds is kept, sorted by time.")
     logs["rejected_empty"] = ([], "A zero-byte log.")
     return logs
 
