@@ -44,6 +44,8 @@ void main() {
 
   test('every real telemetry log reads', () {
     var withPositions = 0, damaged = 0, points = 0;
+    final tunnel = <int, int>{};
+    var bearings = 0;
     final watch = Stopwatch();
     var biggest = 0, biggestMs = 0;
     final tracks = <String, List<List<TlogPoint>>>{}; // folder -> tracks
@@ -60,6 +62,8 @@ void main() {
       }
       damaged += t.damaged;
       points += t.points.length;
+      t.tunnelCommands.forEach((k, v) => tunnel[k] = (tunnel[k] ?? 0) + v);
+      bearings += t.bearings.length;
       if (t.points.isEmpty) continue;
       withPositions++;
       (tracks[f.parent.path] ??= []).add(t.window(minGap: Duration.zero));
@@ -106,7 +110,9 @@ void main() {
         '${(biggest / 1e6).toStringAsFixed(1)} MB read in $biggestMs ms. '
         '${medians.length} pulse logs beside telemetry: median distance to '
         'the best-fitting track ${q(0.5)} m (quartiles ${q(0.25)}, '
-        '${q(0.75)}); $within10 within 10 m');
+        '${q(0.75)}); $within10 within 10 m. Tunnel messages by TagTracker '
+        'command: ${(tunnel.keys.toList()..sort()).map((k) => '$k:${tunnel[k]}').join(' ')}; '
+        'on-board bearings $bearings');
   },
       skip: !optIn
           ? 'Set UAVRT_REAL_LOGS=1 to read the real telemetry logs.'

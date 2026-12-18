@@ -24,7 +24,16 @@ import 'tlog_reader.dart';
 /// Pi's clock is not involved. Display only: the pulses keep their own
 /// positions.
 class TelemetryPath {
-  const TelemetryPath({required this.points, required this.file, this.why});
+  const TelemetryPath({
+    required this.points,
+    required this.file,
+    this.why,
+    this.bearings = const [],
+  });
+
+  /// The drone's on-board bearings in the whole telemetry log (the session,
+  /// which may hold several flights), from its BEARING_RESULT messages.
+  final List<TlogBearing> bearings;
 
   /// The path, thinned for drawing; empty when there is none.
   final List<LatLng> points;
@@ -67,10 +76,13 @@ class TelemetryPath {
         return TelemetryPath(
             points: const [],
             file: name,
-            why: '$name has no positions while this log ran');
+            why: '$name has no positions while this log ran',
+            bearings: track.bearings);
       }
       return TelemetryPath(
-          points: [for (final p in pts) LatLng(p.lat, p.lon)], file: name);
+          points: [for (final p in pts) LatLng(p.lat, p.lon)],
+          file: name,
+          bearings: track.bearings);
     } on FileSystemException catch (e) {
       return TelemetryPath(
           points: const [], file: name, why: 'could not read $name: ${e.message}');
@@ -108,7 +120,14 @@ class FlightView {
     this.confirmedOnly = true,
     this.showPath = true,
     this.telemetry,
+    this.rotations = const [],
   });
+
+  /// The folder's rotation logs, read: one list of pulses per rotation.
+  final List<List<PulseRecord>> rotations;
+
+  /// The drone's on-board bearings for the session, all tags.
+  List<TlogBearing> get bearings => telemetry?.bearings ?? const [];
 
   final OpenedFlight flight;
   final int tag;
@@ -125,6 +144,7 @@ class FlightView {
     bool? confirmedOnly,
     bool? showPath,
     TelemetryPath? telemetry,
+    List<List<PulseRecord>>? rotations,
   }) =>
       FlightView(
         flight: flight,
@@ -132,6 +152,7 @@ class FlightView {
         confirmedOnly: confirmedOnly ?? this.confirmedOnly,
         showPath: showPath ?? this.showPath,
         telemetry: telemetry ?? this.telemetry,
+        rotations: rotations ?? this.rotations,
       );
 
   /// Where the aircraft was by the pulse log: every pulse of every tag in

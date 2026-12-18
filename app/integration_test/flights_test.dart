@@ -128,5 +128,22 @@ void main() {
     await _wait(tester, const Duration(seconds: 3));
     expect(find.text('Tag ${last.value}'), findsOneWidget);
     await _picture(tester, 'flight_other_tag');
+
+    // With on-board bearings in the session's telemetry log: the Layers
+    // sheet and an estimate.
+    if (find.byTooltip('Layers').evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip('Layers'));
+      await _wait(tester, const Duration(seconds: 1));
+      await _picture(tester, 'layers_sheet');
+      final estimate = find.byKey(const ValueKey('estimate-position'));
+      if (tester.widget<FilledButton>(estimate).onPressed != null) {
+        await tester.tap(estimate);
+        await _wait(tester, const Duration(seconds: 4));
+        await _picture(tester, 'position_estimate');
+      } else {
+        Navigator.of(tester.element(estimate)).pop();
+        await _wait(tester, const Duration(seconds: 1));
+      }
+    }
   });
 }

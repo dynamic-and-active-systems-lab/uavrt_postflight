@@ -5,7 +5,11 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../core/location/device_location.dart';
 import '../../../core/theme/new_look.dart';
+import '../../logs/bearing_layers.dart';
+import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
+import '../../logs/pulse_log_reader.dart';
+import '../../logs/tlog_reader.dart';
 import '../../logs/flights_screen.dart';
 import '../../offline/screens/offline_maps_screen.dart';
 import '../models/offline_region.dart';
@@ -71,6 +75,16 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
   /// The long-pressed point, shown with a pin and its card; null when none.
   LatLng? _selected;
 
+  /// The bearing layers shown, the tapped bearing and the estimate on view.
+  BearingLayersSetting _layers = const BearingLayersSetting();
+  TlogBearing? _selectedBearing;
+  BearingEstimate? _estimate;
+
+  void _clearCards() {
+    _selected = null;
+    _selectedBearing = null;
+  }
+
   final _location = DeviceLocation.instance;
 
   @override
@@ -124,13 +138,23 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
       showPath: showPath,
     );
     if (!mounted) return;
-    setState(() => _flight = view);
+    setState(() {
+      _flight = view;
+      _estimate = null;
+      _clearCards();
+    });
     _mapController.fitCamera(fitFlight(view));
+    // The folder's rotation logs, for the pulse roses.
+    final rotations = <List<PulseRecord>>[];
+    for (final f in opened.folder.rotationLogs) {
+      final s = PulseLogSummary.of(f);
+      if (s.read != null) rotations.add(s.read!.records);
+    }
     // The telemetry path follows once read (off the main isolate).
     final telemetry =
         await TelemetryPath.forLog(opened.folder, opened.log.file);
     if (!mounted || !identical(_flight?.flight, opened)) return;
-    view = _flight!.copyWith(telemetry: telemetry);
+    view = _flight!.copyWith(telemetry: telemetry, rotations: rotations);
     setState(() => _flight = view);
     if (telemetry.hasPath) _mapController.fitCamera(fitFlight(view));
   }
@@ -144,6 +168,109 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
       if (changed.showPath != view.showPath) {
         await FlightPathSetting.save(changed.showPath);
       }
+    }
+  }
+
+  /// The pulse roses of the open flight's rotations, for its tag.
+  List<Widget> _roseLayers() {
+    final f = _flight!;
+    final petals = <Polygon>[];
+    for (final rot in f.rotations) {
+      final rose = PulseRose.of([
+        for (final p in rot)
+          if (p.tagId.round() == f.tag && (!f.confirmedOnly || p.confirmed)) p,
+      ]);
+      if (rose != null) petals.addAll(rose.petals());
+    }
+    if (petals.isEmpty) return const [];
+    return [PolygonLayer(key: const ValueKey('pulse-roses'), polygons: petals)];
+  }
+
+  /// TriTrack's Layers sheet, for the bearing layers, and Estimate position.
+  Future<void> _openLayers() async {
+    final f = _flight;
+    if (f == null) return;
+    final usable = drawableBearings(f.bearings, f.tag);
+    var layers = _layers;
+    final estimate = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setSheet) {
+          Widget sw(String key, String title, bool v, ValueChanged<bool> on) =>
+              SwitchListTile(
+                key: ValueKey(key),
+                dense: true,
+                title: Text(title),
+                value: v,
+                onChanged: (x) => setSheet(() => on(x)),
+              );
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                key: const ValueKey('layers-sheet'),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Layers', style: Theme.of(context).textTheme.titleMedium),
+                  Text(
+                    usable.isEmpty
+                        ? 'No on-board bearings for tag ${f.tag} in this '
+                            'session\'s telemetry log.'
+                        : '${usable.length} on-board bearing'
+                            '${usable.length == 1 ? '' : 's'} for tag ${f.tag}.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  sw('layer-bearings', 'Bearings', layers.bearings,
+                      (x) => layers = layers.copyWith(bearings: x)),
+                  sw('layer-wedges', 'Uncertainty wedges', layers.wedges,
+                      (x) => layers = layers.copyWith(wedges: x)),
+                  sw('layer-intersections', 'Intersections',
+                      layers.intersections,
+                      (x) => layers = layers.copyWith(intersections: x)),
+                  sw('layer-roses', 'Pulse roses', layers.roses,
+                      (x) => layers = layers.copyWith(roses: x)),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: FilledButton(
+                      key: const ValueKey('estimate-position'),
+                      onPressed: usable.length < 2
+                          ? null
+                          : () => Navigator.of(context).pop(true),
+                      child: Text(usable.length < 2
+                          ? 'Estimate position (needs 2 bearings)'
+                          : 'Estimate position from ${usable.length} bearings'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (!mounted) return;
+    setState(() {
+      _layers = layers;
+      if (estimate == true) {
+        _clearCards();
+        _estimate = BearingEstimate.of(f.tag, usable);
+      }
+    });
+    final p = _estimate?.position;
+    if (estimate == true && p != null) {
+      _mapController.fitCamera(CameraFit.coordinates(
+        coordinates: [
+          p,
+          for (final b in usable) LatLng(b.position!.lat, b.position!.lon),
+        ],
+        padding: const EdgeInsets.fromLTRB(40, 140, 80, 220),
+        maxZoom: 17,
+      ));
     }
   }
 
@@ -190,9 +317,14 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                   interactionOptions: mapInteractionOptions(),
                   // TriTrack's: a long-press picks a point and shows its
                   // coordinates; a tap anywhere else lets it go.
-                  onLongPress: (_, point) => setState(() => _selected = point),
+                  onLongPress: (_, point) => setState(() {
+                    _clearCards();
+                    _selected = point;
+                  }),
                   onTap: (_, _) {
-                    if (_selected != null) setState(() => _selected = null);
+                    if (_selected != null || _selectedBearing != null) {
+                      setState(_clearCards);
+                    }
                   },
                   onMapEvent: (event) => setState(() {
                     _rotation = event.camera.rotation;
@@ -203,6 +335,18 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 children: [
                   BasemapLayers(category: _category),
                   if (_flight != null) ...flightLayers(_flight!),
+                  if (_flight != null && _layers.roses) ..._roseLayers(),
+                  if (_estimate != null) ...estimateLayers(_estimate!, _layers),
+                  if (_flight != null)
+                    ...bearingLayers(
+                      drawableBearings(_flight!.bearings, _flight!.tag),
+                      _layers,
+                      selected: _selectedBearing,
+                      onTap: (b) => setState(() {
+                        _clearCards();
+                        _selectedBearing = b;
+                      }),
+                    ),
                   // TriTrack's position dot: the theme's green, a white rim.
                   if (_location.position != null)
                     MarkerLayer(
@@ -301,6 +445,21 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_selectedBearing != null || _estimate != null) ...[
+                    Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: _selectedBearing != null
+                            ? bearingCard(_selectedBearing!,
+                                onClose: () => setState(
+                                    () => _selectedBearing = null))
+                            : estimateCard(_estimate!,
+                                onClose: () => setState(() => _estimate = null)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   if (_selected != null) ...[
                     Align(
                       alignment: Alignment.bottomLeft,
@@ -371,6 +530,15 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                     onPressed: _openFlights,
                   ),
                   const SizedBox(height: NewLook.mapButtonGap),
+                  if (_flight != null) ...[
+                    MapRoundButton(
+                      key: const ValueKey('map-layers-button'),
+                      tooltip: 'Layers',
+                      icon: const Icon(Icons.layers_outlined),
+                      onPressed: _openLayers,
+                    ),
+                    const SizedBox(height: NewLook.mapButtonGap),
+                  ],
                   MapRoundButton(
                     key: const ValueKey('map-my-location-button'),
                     tooltip: 'Center on my location',
