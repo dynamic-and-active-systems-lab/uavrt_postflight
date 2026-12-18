@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
+import '../../../core/location/device_location.dart';
 import '../../../core/theme/new_look.dart';
 import '../../logs/flight_layers.dart';
 import '../../logs/flights_screen.dart';
@@ -16,6 +17,8 @@ import '../widgets/base_map_layers.dart';
 import '../widgets/map_furniture.dart';
 import '../widgets/map_glass.dart';
 import '../widgets/map_ink.dart';
+import '../widgets/point_card.dart';
+import '../widgets/selected_point_pin.dart';
 
 /// The app's main screen for now: an edge-to-edge map laid out the way
 /// TriTrack's Map is (TriTrack `lib/features/map/screens/map_screen.dart` at
@@ -65,8 +68,46 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
   /// The flight on the map, or null before one is opened.
   FlightView? _flight;
 
+  /// The long-pressed point, shown with a pin and its card; null when none.
+  LatLng? _selected;
+
+  final _location = DeviceLocation.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _location.addListener(_locationChanged);
+  }
+
+  void _locationChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// TriTrack's My Location: center on the latest fix, at the current zoom.
+  /// The position is first asked for here, so the app asks permission only
+  /// when somebody presses the button.
+  Future<void> _centerOnMyLocation() async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (!_location.started) {
+      final problem = await _location.start();
+      if (problem != null) {
+        messenger.showSnackBar(SnackBar(content: Text(problem.message)));
+        return;
+      }
+    }
+    final gps = _location.position;
+    if (gps == null) {
+      // TriTrack's words. The map centers when the next press finds a fix.
+      messenger.showSnackBar(
+          const SnackBar(content: Text('Waiting for a GPS fix…')));
+      return;
+    }
+    _mapController.move(LatLng(gps.latitude, gps.longitude), _zoom);
+  }
+
   @override
   void dispose() {
+    _location.removeListener(_locationChanged);
     _mapController.dispose();
     super.dispose();
   }
@@ -147,6 +188,12 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                     -85.05112878,
                   ),
                   interactionOptions: mapInteractionOptions(),
+                  // TriTrack's: a long-press picks a point and shows its
+                  // coordinates; a tap anywhere else lets it go.
+                  onLongPress: (_, point) => setState(() => _selected = point),
+                  onTap: (_, _) {
+                    if (_selected != null) setState(() => _selected = null);
+                  },
                   onMapEvent: (event) => setState(() {
                     _rotation = event.camera.rotation;
                     _center = event.camera.center;
@@ -156,6 +203,40 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 children: [
                   BasemapLayers(category: _category),
                   if (_flight != null) ...flightLayers(_flight!),
+                  // TriTrack's position dot: the theme's green, a white rim.
+                  if (_location.position != null)
+                    MarkerLayer(
+                      key: const ValueKey('device-position'),
+                      markers: [
+                        Marker(
+                          point: LatLng(_location.position!.latitude,
+                              _location.position!.longitude),
+                          width: 20,
+                          height: 20,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: Theme.of(context).colorScheme.primary,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 2),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  if (_selected != null)
+                    MarkerLayer(
+                      key: const ValueKey('selected-point-pin'),
+                      markers: [
+                        Marker(
+                          point: _selected!,
+                          width: SelectedPointPin.width,
+                          height: SelectedPointPin.height,
+                          // The tip on the point (see SelectedPointPin).
+                          alignment: Alignment.topCenter,
+                          child: const SelectedPointPin(),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),
@@ -220,6 +301,19 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_selected != null) ...[
+                    Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: PointCard(
+                          point: _selected!,
+                          onClose: () => setState(() => _selected = null),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Align(
                     alignment: Alignment.bottomLeft,
                     child: IgnorePointer(
@@ -275,6 +369,13 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                     tooltip: 'Flights',
                     icon: const Icon(Icons.folder_open_outlined),
                     onPressed: _openFlights,
+                  ),
+                  const SizedBox(height: NewLook.mapButtonGap),
+                  MapRoundButton(
+                    key: const ValueKey('map-my-location-button'),
+                    tooltip: 'Center on my location',
+                    icon: const Icon(Icons.my_location),
+                    onPressed: _centerOnMyLocation,
                   ),
                   const SizedBox(height: NewLook.mapButtonGap),
                   MapRoundButton(

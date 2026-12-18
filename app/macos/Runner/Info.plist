@@ -28,5 +28,9 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>The map centers on your location when you press the location button.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>The map centers on your location when you press the location button.</string>
 </dict>
 </plist>

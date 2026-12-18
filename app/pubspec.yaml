@@ -51,6 +51,11 @@ dependencies:
   # Android's "All files access", to read TagTracker's logs on a removable
   # drive.
   permission_handler: ^12.0.0
+  # The point card's Share: the platform share sheet, as TriTrack's
+  # (same constraint).
+  share_plus: ^13.3.0
+  # The device's position for the My Location button; TriTrack's constraint.
+  geolocator: ^14.0.3
 
 dev_dependencies:
   flutter_test:
