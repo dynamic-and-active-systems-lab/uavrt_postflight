@@ -9,8 +9,10 @@
 // Dart computation.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:uavrt_field_review/features/analysis/delaunay.dart';
 import 'package:uavrt_field_review/features/analysis/surface.dart';
 import 'package:uavrt_field_review/features/logs/pulse_log_reader.dart';
 
@@ -24,7 +26,7 @@ void main() {
 
   test('the signal map on every real log matches the Python', () async {
     final logs = real.realLogs();
-    var compared = 0, same = 0, noSurface = 0, differRepeats = 0;
+    var compared = 0, same = 0, noSurface = 0, ambiguousCount = 0;
     var worstCell = 0.0;
     var slowest = Duration.zero, slowestLog = '';
     final differ = <String>[];
@@ -107,35 +109,24 @@ void main() {
                 '(${map.peaks[0].row},${map.peaks[0].col}) vs '
                 '(${ep[0]['row']},${ep[0]['col']})'}');
       }
-      // Pulses sharing one position: the Python's triangulation (qhull)
-      // keeps one of them, which one depending on its internals; this port
-      // keeps the earliest. Where there are none, the two must agree.
-      final seen = <(double, double)>{};
-      var repeats = 0;
-      for (final i in map.selected) {
-        if (!seen.add((read.pythonRecords[i].lat, read.pythonRecords[i].lon))) {
-          repeats++;
-        }
-      }
       if (problems.isEmpty) {
         same++;
-      } else if (repeats > 0) {
-        differRepeats++;
+      } else if (ambiguous(read.pythonRecords, map)) {
+        // Four or more pulse positions on one circle: the Delaunay
+        // triangulation is not unique, and qhull and this port may choose
+        // differently there (positions rounded to a lattice do it).
+        ambiguousCount++;
       } else {
         differ.add('$name tag ${tag.round()}: ${problems.join('; ')}');
       }
     }
-    expect(differ, isEmpty, reason: differ.join('\n'));
-    for (final d in differ) {
-      // ignore: avoid_print
-      print('DIFFERS $d');
-    }
     // ignore: avoid_print
     print('SURFACE REAL LOGS: $compared compared, $same the same '
-        '($noSurface with no surface in either), $differRepeats differ and '
-        'have pulses sharing a position, ${differ.length} differ without; '
+        '($noSurface with no surface in either), $ambiguousCount differ where '
+        'the triangulation is not unique, ${differ.length} differ otherwise; '
         'largest cell difference among the same ${worstCell.toStringAsExponential(1)} dB; '
         'slowest Dart computation ${slowest.inMilliseconds} ms on $slowestLog');
+    expect(differ, isEmpty, reason: differ.join('\n'));
   },
       skip: !optIn ? 'Set UAVRT_REAL_LOGS=1 to compare with the real logs.' : false,
       timeout: const Timeout(Duration(minutes: 30)));
@@ -147,4 +138,46 @@ bool _listEq(List<int> a, List<int> b) {
     if (a[i] != b[i]) return false;
   }
   return true;
+}
+
+/// Whether the selection's positions (merged, as the grid merges them)
+/// have an edge whose two triangles share a circumcircle to 1e-9: there the
+/// triangulation could be flipped and still be Delaunay.
+bool ambiguous(List<PulseRecord> records, SignalMap map) {
+  final pts = <(double, double)>{
+    for (final i in map.selected)
+      (map.frame.east(records[i].lon), map.frame.north(records[i].lat)),
+  }.toList();
+  final coords = Float64List(pts.length * 2);
+  for (var i = 0; i < pts.length; i++) {
+    coords[2 * i] = pts[i].$1;
+    coords[2 * i + 1] = pts[i].$2;
+  }
+  final t = Delaunay(coords).triangles;
+  final edges = <(int, int), int>{};
+  for (var k = 0; k < t.length; k += 3) {
+    for (var e = 0; e < 3; e++) {
+      final a = t[k + e], b = t[k + (e + 1) % 3], c = t[k + (e + 2) % 3];
+      final key = a < b ? (a, b) : (b, a);
+      final other = edges[key];
+      if (other == null) {
+        edges[key] = c;
+        continue;
+      }
+      // a, b, c and other on one circle?
+      double px(int i) => coords[2 * i];
+      double py(int i) => coords[2 * i + 1];
+      final ox = px(other), oy = py(other);
+      final dx = px(a) - ox, dy = py(a) - oy;
+      final ex = px(b) - ox, ey = py(b) - oy;
+      final fx = px(c) - ox, fy = py(c) - oy;
+      final ap = dx * dx + dy * dy, bp = ex * ex + ey * ey, cp = fx * fx + fy * fy;
+      final det = dx * (ey * cp - bp * fy) - dy * (ex * cp - bp * fx) + ap * (ex * fy - ey * fx);
+      final scale = (ap.abs() + bp.abs() + cp.abs()) *
+          (dx.abs() + dy.abs() + ex.abs() + ey.abs() + fx.abs() + fy.abs()) *
+          (dx.abs() + dy.abs() + ex.abs() + ey.abs() + fx.abs() + fy.abs());
+      if (det.abs() <= 1e-9 * scale) return true;
+    }
+  }
+  return false;
 }

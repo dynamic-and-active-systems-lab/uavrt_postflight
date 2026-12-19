@@ -47,6 +47,14 @@ def build_grid(x_east, y_north, values, grid_res):
     the input points, which is what makes the KML overlay transparent there.
     grid_res_used may be coarser than requested: a 1 m grid over a
     multi-kilometre flight is millions of cells and would lock the UI up.
+
+    Points at exactly the same position are merged into one point carrying
+    the mean of their values, in the values' own units (decibels for SNR).
+    A position feed slower than the pulse rate (the 2023 logs) gives several
+    pulses one position; before this the triangulation kept one of them and
+    dropped the rest, and which one depended on qhull's internals. Merging
+    happens after the caller's selection and smoothing, just before the
+    triangulation. Decided by the PI, 2026-12-19.
     """
     x_east = np.asarray(x_east, dtype=float)
     y_north = np.asarray(y_north, dtype=float)
@@ -75,11 +83,16 @@ def build_grid(x_east, y_north, values, grid_res):
         return None, None, None, grid_res
 
     X, Y = np.meshgrid(x_vec, y_vec)
+    # One point per position, with the mean value (see the docstring).
+    xy, inverse = np.unique(np.column_stack([x_east[finite], y_north[finite]]),
+                            axis=0, return_inverse=True)
+    inverse = np.asarray(inverse).ravel()
+    merged = np.bincount(inverse, weights=values[finite]) / np.bincount(inverse)
     try:
         # Delaunay-based linear interpolation, equivalent to MATLAB's
         # griddata(..., 'linear'). Masked (NaN) outside the hull.
-        tri = Triangulation(x_east[finite], y_north[finite])
-        interp = LinearTriInterpolator(tri, values[finite])
+        tri = Triangulation(xy[:, 0], xy[:, 1])
+        interp = LinearTriInterpolator(tri, merged)
         grid = np.asarray(interp(X, Y).filled(np.nan), dtype=float)
     except Exception:
         # Collinear or otherwise degenerate point sets.

@@ -292,6 +292,21 @@ def test_grid_and_kmz():
           "%d bytes for %d points" % (os.path.getsize(out), n))
 
 
+def test_repeated_positions():
+    print("\nrepeated positions")
+    # Two pulses at the centre, 20 and 30 dB: one point at their mean.
+    x = np.array([0.0, 100.0, 0.0, 100.0, 50.0, 50.0])
+    y = np.array([0.0, 0.0, 100.0, 100.0, 50.0, 50.0])
+    v = np.array([1.0, 2.0, 3.0, 4.0, 20.0, 30.0])
+    X, Y, grid, _ = analysis.build_grid(x, y, v, 50.0)
+    check("pulses at one position become one point at their mean",
+          grid is not None and grid[1, 1] == 25.0, "centre %r" % (grid[1, 1],))
+    v2 = v.copy()
+    v2[[4, 5]] = v2[[5, 4]]
+    _, _, grid2, _ = analysis.build_grid(x, y, v2, 50.0)
+    check("whichever order they come in", np.array_equal(grid, grid2, equal_nan=True))
+
+
 def main():
     print("pulseplotter_py core checks")
     test_reader()
@@ -300,6 +315,7 @@ def main():
     test_bearing()
     test_flight_window()
     test_grid_and_kmz()
+    test_repeated_positions()
     print("\n%s" % ("ALL PASS" if not _failures
                     else "FAILURES: " + ", ".join(_failures)))
     return 1 if _failures else 0

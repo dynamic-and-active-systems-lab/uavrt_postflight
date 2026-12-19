@@ -17,6 +17,8 @@ opt-in real-log comparison uses it; nothing it reads is written anywhere).
 Positions get a little jitter, as GPS has: a perfectly regular lawnmower
 puts four pulses on one circle, where the Delaunay triangulation is not
 unique and two correct implementations can interpolate differently.
+Pulses at exactly one position are another matter: build_grid merges them
+(the repeated_positions case).
 """
 
 import json
@@ -135,6 +137,17 @@ def make_cases():
     snr = source(xe, yn, 520.0, 100.0) + 0.3 * rng.standard_normal(n)
     cases.append(("on_edge", "on_edge", rows_for(t, 5, snr, np.ones(n), xe, yn,
                                       np.full(n, 60.0)), dict()))
+
+    # A position feed slower than the pulse rate: every position held for
+    # three pulses, each with its own signal strength. The grid merges them
+    # into one point at their mean (analysis.build_grid, 2026-12-19).
+    xe, yn = lawnmower(n_lines=5, per_line=20, spacing=20.0, seed=6)
+    xe, yn = np.repeat(xe, 3), np.repeat(yn, 3)
+    n = xe.size
+    t = 1797654500.0 + 1.0 * np.arange(n)
+    snr = source(xe, yn, 180.0, 90.0, slope=0.12) + 1.0 * rng.standard_normal(n)
+    cases.append(("repeated_positions", "repeated_positions",
+                  rows_for(t, 11, snr, np.ones(n), xe, yn, np.full(n, 60.0)), dict()))
 
     # Nothing but noise: a weak surface.
     xe, yn = lawnmower(n_lines=4, seed=5)

@@ -293,13 +293,27 @@ Grid? buildGrid(List<double> x, List<double> y, List<double> v, double gridRes) 
   final ys = _arange(minY.floorToDouble(), maxY.ceilToDouble() + 1e-9, res);
   if (xs.length < 2 || ys.length < 2) return null;
 
-  final coords = Float64List(idx.length * 2);
-  final vals = Float64List(idx.length);
-  for (var k = 0; k < idx.length; k++) {
-    coords[2 * k] = x[idx[k]];
-    coords[2 * k + 1] = y[idx[k]];
-    vals[k] = v[idx[k]];
+  // Points at exactly the same position become one point with the mean of
+  // their values, in the values' own units (dB): python/analysis.py
+  // build_grid does the same, after the selection and the smoothing and
+  // just before the triangulation. Decided by the PI, 2026-12-19; before,
+  // the Python's triangulation kept one of them, which one depending on
+  // qhull's internals.
+  final sums = <(double, double), (double, int)>{};
+  for (final i in idx) {
+    final k = (x[i], y[i]);
+    final s0 = sums[k];
+    sums[k] = s0 == null ? (v[i], 1) : (s0.$1 + v[i], s0.$2 + 1);
   }
+  final coords = Float64List(sums.length * 2);
+  final vals = Float64List(sums.length);
+  var k = 0;
+  sums.forEach((pos, s) {
+    coords[2 * k] = pos.$1;
+    coords[2 * k + 1] = pos.$2;
+    vals[k] = s.$1 / s.$2;
+    k++;
+  });
   final grid = interpolateLinear(coords, vals, xs, ys);
   if (grid == null || !grid.any((g) => g.isFinite)) return null;
   return Grid(xs, ys, grid, res);

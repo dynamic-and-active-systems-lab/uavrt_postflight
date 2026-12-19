@@ -43,7 +43,7 @@ void main() {
       .toList()
     ..sort();
 
-  test('there are cases', () => expect(cases.length, 7));
+  test('there are cases', () => expect(cases.length, 8));
 
   for (final path in cases) {
     final name = path.split('/').last.replaceAll('.expected.json', '');

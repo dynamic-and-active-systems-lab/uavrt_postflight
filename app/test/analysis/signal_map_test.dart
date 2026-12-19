@@ -48,14 +48,13 @@ void main() {
     });
   });
 
-  test('pulses sharing a position: the earliest one is used', () {
-    // The Python's triangulation keeps one of them, which one depending on
-    // qhull's internals; this port keeps the earliest.
+  test('pulses sharing a position become one point at their mean', () {
+    // As python/analysis.py build_grid (decided 2026-12-19).
     final x = [0.0, 100.0, 0.0, 100.0, 50.0, 50.0];
     final y = [0.0, 0.0, 100.0, 100.0, 50.0, 50.0];
     final v = [1.0, 2.0, 3.0, 4.0, 20.0, 30.0];
     final g = buildGrid(x, y, v, 50)!;
-    expect(g.at(1, 1), 20.0);
+    expect(g.at(1, 1), 25.0);
   });
 
   test('a selection bound excludes a pulse with no altitude', () {
