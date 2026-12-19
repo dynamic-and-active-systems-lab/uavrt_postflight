@@ -493,6 +493,12 @@ InfoCard estimateCard(BearingEstimate e, {required VoidCallback onClose}) {
           : _ll6(p.latitude, p.longitude),
       '${e.bearings.length} on-board bearings · '
           '${e.intersections.length} intersections',
+      // Why there is no ellipse, in TriTrack's words (warningMessagesFor).
+      if (r.hasEstimateWithoutEllipse)
+        r.observationCount == 2
+            ? 'No ellipse: two bearings cannot measure their own spread. '
+                'Fly a third rotation.'
+            : 'No ellipse: these bearings cannot measure their own spread.',
       if (e.hasEllipse)
         '95% ellipse ${r.ellipseSemiMajorMeters!.round()} × '
             '${r.ellipseSemiMinorMeters!.round()} m',

@@ -268,7 +268,9 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
           p,
           for (final b in usable) LatLng(b.position!.lat, b.position!.lon),
         ],
-        padding: const EdgeInsets.fromLTRB(40, 140, 80, 220),
+        // 190 at the top clears the tag pill, the legend and the path label;
+        // 260 at the bottom clears the estimate card.
+        padding: const EdgeInsets.fromLTRB(40, 190, 80, 260),
         maxZoom: 17,
       ));
     }

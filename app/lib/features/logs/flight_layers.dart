@@ -281,7 +281,8 @@ CameraFit fitFlight(FlightView view) => CameraFit.coordinates(
           if (b.tagId == view.tag && b.hasBearing)
             LatLng(b.position!.lat, b.position!.lon),
       ],
-      padding: const EdgeInsets.fromLTRB(40, 140, 80, 120),
+      // 190 at the top clears the tag pill, the legend and the path label.
+      padding: const EdgeInsets.fromLTRB(40, 190, 80, 120),
       maxZoom: 18,
     );
 

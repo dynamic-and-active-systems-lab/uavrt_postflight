@@ -23,7 +23,11 @@ void main() {
   final dir = Directory('test/fixtures/pulse_logs');
   // The made-up logs, and the logs TagTracker wrote in a simulated flight.
   final fixtures = <(Directory, String)>[
-    for (final d in [dir, Directory('test/fixtures/sim_session')])
+    for (final d in [
+      dir,
+      Directory('test/fixtures/sim_session'),
+      Directory('test/fixtures/sim_session_fixed_tx'),
+    ])
       for (final p in d.listSync().whereType<File>().map((f) => f.path))
         if (p.endsWith('.expected.json'))
           (
