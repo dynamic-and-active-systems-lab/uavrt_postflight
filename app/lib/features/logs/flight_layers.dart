@@ -270,9 +270,17 @@ List<Widget> flightLayers(FlightView view) {
   ];
 }
 
-/// The camera that shows the whole track.
+/// The camera that shows the whole track and where each of the tag's
+/// on-board bearings was taken: a rotation's pulses all sit at one hover,
+/// and the session's other bearings would otherwise open off the map.
 CameraFit fitFlight(FlightView view) => CameraFit.coordinates(
-      coordinates: [...view.pulseTrack, if (view.pathIsTelemetry) ...view.track],
+      coordinates: [
+        ...view.pulseTrack,
+        if (view.pathIsTelemetry) ...view.track,
+        for (final b in view.bearings)
+          if (b.tagId == view.tag && b.hasBearing)
+            LatLng(b.position!.lat, b.position!.lon),
+      ],
       padding: const EdgeInsets.fromLTRB(40, 140, 80, 120),
       maxZoom: 18,
     );

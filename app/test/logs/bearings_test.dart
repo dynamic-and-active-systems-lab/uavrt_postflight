@@ -8,7 +8,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uavrt_field_review/features/logs/bearing_layers.dart';
 import 'package:uavrt_field_review/features/logs/log_sources.dart';
@@ -147,6 +149,34 @@ void main() {
     });
   });
 
+  test('parallel bearings are refused, and the card says why in words', () {
+    // Two rotations about 390 m apart that both report 134.75 degrees, as a
+    // simulator does when it re-places its transmitter at each start.
+    TlogBearing at(double lat, double lon, int minute) => TlogBearing(
+          utc: t0.add(Duration(minutes: minute)),
+          collectionId: minute,
+          tagId: 2,
+          bearingDeg: 134.75,
+          rSquared: 0.99,
+          validSlices: 8,
+          bestSnr: 46,
+          confirmed: true,
+          position: TlogPoint(
+              utc: t0.add(Duration(minutes: minute)),
+              lat: lat,
+              lon: lon,
+              relAltM: 100),
+        );
+    final e = BearingEstimate.of(
+        2, [at(35.1787, -111.6557, 0), at(35.1784, -111.6514, 9)]);
+    expect(e.position, isNull);
+    final card = estimateCard(e, onClose: () {});
+    final text = card.lines.join('\n');
+    expect(text, isNot(contains('nearParallel')));
+    expect(text, isNot(contains('refused')));
+    expect(text, contains('nearly parallel'));
+  });
+
   test('a pulse rose puts the strongest petal toward the made-up tag', () {
     final read = PulseLogReader.readBytes(File(
             'test/fixtures/pulse_logs/python_pulse_20_rotation.csv')
@@ -175,7 +205,9 @@ void main() {
         jsonEncode({
       'sidecar_version': 1,
       'start_utc': '2026-12-18T17:00:00.000Z',
-      'stop_utc': '2026-12-18T17:20:00.000Z',
+      // The log covers only the first hover (as a rotation's log does),
+      // so its flight path is one spot; the bearings span the session.
+      'stop_utc': '2026-12-18T17:00:10.000Z',
       'vehicle_id': 1,
       'telemetry_file': '2026-12-18 09-59-00.tlog',
     }));
@@ -202,6 +234,15 @@ void main() {
     expect(find.byKey(const ValueKey('bearing-rays')), findsOneWidget);
     expect(find.byKey(const ValueKey('bearing-wedges')), findsOneWidget);
     expect(find.byKey(const ValueKey('pulse-roses')), findsOneWidget);
+    // The map opens wide enough to show every bearing's origin, not only
+    // the pulses (which all sit at one hover).
+    final camera = MapCamera.of(
+        tester.element(find.byKey(const ValueKey('bearing-rays'))));
+    for (final s in sites) {
+      expect(camera.visibleBounds.contains(LatLng(s.latitude, s.longitude)),
+          isTrue,
+          reason: 'site $s is off the map');
+    }
 
     // The Layers sheet: wedges off, then estimate.
     await tester.tap(find.byTooltip('Layers'));

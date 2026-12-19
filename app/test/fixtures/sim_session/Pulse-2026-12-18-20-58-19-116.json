@@ -1,0 +1,9 @@
+{
+    "app_version": "v4.3.0-3863-g3087d20ed",
+    "pulse_log": "Pulse-2026-12-18-20-58-19-116.csv",
+    "sidecar_version": 1,
+    "start_utc": "2026-12-19T03:58:19.116Z",
+    "stop_utc": "2026-12-19T04:02:35.339Z",
+    "telemetry_file": "2026-12-18 20-38-18.tlog",
+    "vehicle_id": 1
+}

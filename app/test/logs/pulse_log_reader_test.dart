@@ -21,21 +21,24 @@ bool _same(double a, double b) =>
 
 void main() {
   final dir = Directory('test/fixtures/pulse_logs');
-  final names = dir
-      .listSync()
-      .whereType<File>()
-      .map((f) => f.path)
-      .where((p) => p.endsWith('.expected.json'))
-      .map((p) => p.split(Platform.pathSeparator).last.replaceAll('.expected.json', ''))
-      .toList()
-    ..sort();
+  // The made-up logs, and the logs TagTracker wrote in a simulated flight.
+  final fixtures = <(Directory, String)>[
+    for (final d in [dir, Directory('test/fixtures/sim_session')])
+      for (final p in d.listSync().whereType<File>().map((f) => f.path))
+        if (p.endsWith('.expected.json'))
+          (
+            d,
+            p.split(Platform.pathSeparator).last.replaceAll('.expected.json', '')
+          ),
+  ]..sort((a, b) => a.$2.compareTo(b.$2));
+  final names = [for (final f in fixtures) f.$2];
 
   test('there are fixtures for every header variant', () {
     expect(names.length, greaterThanOrEqualTo(15));
   });
 
-  for (final name in names) {
-    test('matches Python on $name', () {
+  for (final (dir, name) in fixtures) {
+    test('matches Python on ${dir.path.split('/').last}/$name', () {
       final expected = jsonDecode(
               File('${dir.path}/$name.expected.json').readAsStringSync())
           as Map<String, Object?>;

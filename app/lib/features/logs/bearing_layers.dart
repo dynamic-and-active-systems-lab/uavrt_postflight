@@ -453,6 +453,33 @@ InfoCard bearingCard(TlogBearing b, {required VoidCallback onClose}) {
   );
 }
 
+/// What a geometry warning means, in words for the card; null for one that
+/// says nothing the card does not already show. The sentences follow
+/// TriTrack's (position_estimation_screen.dart, warningMessagesFor), with
+/// "fly" for "take".
+String? geometryWarningText(GeometryWarning w) => switch (w) {
+      GeometryWarning.nearParallel =>
+        'The bearings are nearly parallel, so they do not cross. '
+            'Fly a rotation from a different angle.',
+      GeometryWarning.coincidentObservers =>
+        'All bearings were taken from nearly the same place, so they '
+            'cannot fix a position. Fly a rotation somewhere else.',
+      GeometryWarning.highGdop =>
+        'The ellipse is very large or very long. '
+            'Fly a rotation from a different place.',
+      GeometryWarning.largePositionUncertainty =>
+        'Some bearings have a poor GPS fix, so the true error may be '
+            'larger than shown.',
+      GeometryWarning.didNotConverge =>
+        'The estimate did not fully settle; treat it as rough.',
+      // nearSingular comes with one of the above; the counts already say
+      // when there is one bearing or none.
+      GeometryWarning.nearSingular ||
+      GeometryWarning.singleBearing ||
+      GeometryWarning.noObservations =>
+        null,
+    };
+
 /// The card for a position estimate.
 InfoCard estimateCard(BearingEstimate e, {required VoidCallback onClose}) {
   final p = e.position;
@@ -462,15 +489,14 @@ InfoCard estimateCard(BearingEstimate e, {required VoidCallback onClose}) {
     title: 'Estimated position · tag ${e.tag}',
     lines: [
       p == null
-          ? 'No estimate from these ${e.bearings.length} bearings '
-              '(${r.status.name})'
+          ? 'No estimate from these ${e.bearings.length} bearings.'
           : _ll6(p.latitude, p.longitude),
       '${e.bearings.length} on-board bearings · '
           '${e.intersections.length} intersections',
       if (e.hasEllipse)
         '95% ellipse ${r.ellipseSemiMajorMeters!.round()} × '
             '${r.ellipseSemiMinorMeters!.round()} m',
-      for (final w in r.warnings) w.name,
+      for (final w in r.warnings) ?geometryWarningText(w),
     ],
     note: e.caution,
     copyText: p == null ? '' : _ll6(p.latitude, p.longitude),
