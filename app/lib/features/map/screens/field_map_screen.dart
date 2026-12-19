@@ -16,6 +16,7 @@ import '../../logs/bearing_layers.dart';
 import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
 import '../../logs/pulse_log_reader.dart';
+import '../../logs/known_tag.dart';
 import '../../logs/rotation_plot.dart';
 import '../../logs/tlog_reader.dart';
 import '../../logs/flights_screen.dart';
@@ -95,6 +96,26 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
   Uint8List? _surfacePng;
   bool _strongestCard = false;
   bool _slopeCard = false;
+
+  /// The open flight's known tag position (testing), and its card.
+  LatLng? _knownTag;
+  bool _knownCard = false;
+
+  void _loadKnownTag() {
+    final f = _flight;
+    _knownTag = f == null ? null : KnownTag.load(f.flight.folder, f.tag);
+  }
+
+  void _setKnownTag(LatLng? p) {
+    final f = _flight;
+    if (f == null) return;
+    KnownTag.save(f.flight.folder, f.tag, p);
+    setState(() {
+      _knownTag = p;
+      _selected = null;
+      _knownCard = p != null;
+    });
+  }
   int _signalRun = 0;
 
   /// The colors the pulses and the legend use: the signal map's range when
@@ -111,6 +132,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     _selectedBearing = null;
     _strongestCard = false;
     _slopeCard = false;
+    _knownCard = false;
   }
 
   /// Recomputes the signal map for the open flight, off the UI thread; a
@@ -202,6 +224,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
         bearings: bearings,
         estimate: p == null ? null : (p.latitude, p.longitude),
         slopeBearing: _layers.surfaceSlope,
+        knownTag: _knownTag == null ? null : (_knownTag!.latitude, _knownTag!.longitude),
       );
       final bytes = await buildKmzOffThread(content);
       return await KmzSaver.instance.save(bytes, '${name}_tag${f.tag}.kmz');
@@ -266,6 +289,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     if (!mounted) return;
     setState(() {
       _flight = view;
+      _loadKnownTag();
       _estimate = null;
       _signal = null;
       _surfacePng = null;
@@ -293,7 +317,10 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     if (view == null) return;
     final changed = await showFlightSheet(context, view);
     if (changed != null && mounted) {
-      setState(() => _flight = changed);
+      setState(() {
+        _flight = changed;
+        _loadKnownTag();
+      });
       _updateSignal();
       if (changed.showPath != view.showPath) {
         await FlightPathSetting.save(changed.showPath);
@@ -348,6 +375,11 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     final usable = drawableBearings(f.bearings, f.tag);
     var layers = _layers;
     var colorBy = f.colorBy;
+    final knownText = TextEditingController(
+        text: _knownTag == null
+            ? ''
+            : '${_knownTag!.latitude.toStringAsFixed(6)}, ${_knownTag!.longitude.toStringAsFixed(6)}');
+    String? knownNote;
     final estimate = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
@@ -414,6 +446,49 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                   sw('layer-slope', 'Surface-slope bearing (experimental)',
                       layers.surfaceSlope,
                       (x) => layers = layers.copyWith(surfaceSlope: x)),
+                  const SizedBox(height: 8),
+                  Text('Known tag position (testing)',
+                      style: Theme.of(context).textTheme.bodyMedium),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const ValueKey('known-tag-entry'),
+                          controller: knownText,
+                          decoration: const InputDecoration(
+                            hintText: 'lat, lon (or long-press the map)',
+                            isDense: true,
+                          ),
+                          keyboardType: const TextInputType.numberWithOptions(
+                              signed: true, decimal: true),
+                        ),
+                      ),
+                      TextButton(
+                        key: const ValueKey('known-tag-set'),
+                        onPressed: () {
+                          final p = KnownTag.parse(knownText.text);
+                          if (p == null) {
+                            setSheet(() => knownNote = 'Enter decimal degrees: lat, lon.');
+                            return;
+                          }
+                          _setKnownTag(p);
+                          setSheet(() => knownNote = 'Set for tag ${f.tag}.');
+                        },
+                        child: const Text('Set'),
+                      ),
+                      TextButton(
+                        key: const ValueKey('known-tag-clear'),
+                        onPressed: () {
+                          _setKnownTag(null);
+                          knownText.clear();
+                          setSheet(() => knownNote = 'Cleared.');
+                        },
+                        child: const Text('Clear'),
+                      ),
+                    ],
+                  ),
+                  if (knownNote != null)
+                    Text(knownNote!, style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
@@ -562,6 +637,12 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                               _estimate = null;
                               _strongestCard = true;
                             })),
+                  if (_flight != null && _knownTag != null)
+                    ...knownTagLayers(_knownTag!,
+                        onTap: () => setState(() {
+                              _clearCards();
+                              _knownCard = true;
+                            })),
                   // TriTrack's position dot: the theme's green, a white rim.
                   if (_location.position != null)
                     MarkerLayer(
@@ -662,6 +743,24 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_knownCard && _knownTag != null && _flight != null) ...[
+                    Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: knownTagCard(
+                          _knownTag!,
+                          _flight!.tag,
+                          strongest: _signal?.strongest == null || !_signalSetting.show
+                              ? null
+                              : LatLng(_signal!.strongest!.lat, _signal!.strongest!.lon),
+                          estimate: _estimate?.position,
+                          onClose: () => setState(() => _knownCard = false),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   if (_slopeCard && _signal != null && _layers.surfaceSlope) ...[
                     Align(
                       alignment: Alignment.bottomLeft,
@@ -708,6 +807,8 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                         child: PointCard(
                           point: _selected!,
                           onClose: () => setState(() => _selected = null),
+                          onSetKnownTag:
+                              _flight == null ? null : () => _setKnownTag(_selected),
                         ),
                       ),
                     ),

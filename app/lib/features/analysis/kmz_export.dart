@@ -17,6 +17,7 @@ KmzContent signalMapKmzContent({
   List<KmlLine> bearings = const [],
   (double, double)? estimate,
   bool slopeBearing = false,
+  (double, double)? knownTag,
 }) {
   // Colored by another property, the map and the pulses carry it, as the
   // Python plotter exports its Property (time in seconds since the log's
@@ -65,6 +66,7 @@ KmzContent signalMapKmzContent({
     track: track,
     bearings: bearings,
     estimate: estimate,
+    knownTag: knownTag,
     slopeBearing: !slopeBearing || slopeRay(map) == null
         ? null
         : KmlLine('Surface-slope bearing (experimental)', slopeRay(map)!,

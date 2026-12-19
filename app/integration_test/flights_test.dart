@@ -137,6 +137,8 @@ void main() {
       await _picture(tester, 'layers_sheet');
       final estimate = find.byKey(const ValueKey('estimate-position'));
       if (tester.widget<FilledButton>(estimate).onPressed != null) {
+        await tester.ensureVisible(estimate);
+        await _wait(tester, const Duration(seconds: 1));
         await tester.tap(estimate);
         await _wait(tester, const Duration(seconds: 4));
         await _picture(tester, 'position_estimate');

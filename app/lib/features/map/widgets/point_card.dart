@@ -33,10 +33,15 @@ class PointCard extends StatelessWidget {
     required this.point,
     required this.onClose,
     this.coordinateFormat = CoordinateFormat.dd,
+    this.onSetKnownTag,
   });
 
   final LatLng point;
   final VoidCallback onClose;
+
+  /// With a flight open: makes this point the flight's known tag position
+  /// (for testing). Null hides the button.
+  final VoidCallback? onSetKnownTag;
   final CoordinateFormat coordinateFormat;
 
   /// What Copy puts on the clipboard: signed decimal degrees, latitude
@@ -79,14 +84,24 @@ class PointCard extends StatelessWidget {
                       style: const TextStyle(fontSize: 13),
                     ),
                     const SizedBox(height: 6),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton.icon(
-                        key: const ValueKey('point-card-copy'),
-                        icon: const Icon(Icons.copy, size: 16),
-                        label: const Text('Copy'),
-                        onPressed: () => _copyCoordinates(context),
-                      ),
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        if (onSetKnownTag != null)
+                          TextButton(
+                            key: const ValueKey('point-card-known-tag'),
+                            onPressed: onSetKnownTag,
+                            child: const Text('Set as known tag (testing)'),
+                          ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('point-card-copy'),
+                          icon: const Icon(Icons.copy, size: 16),
+                          label: const Text('Copy'),
+                          onPressed: () => _copyCoordinates(context),
+                        ),
+                      ],
                     ),
                   ],
                 ),

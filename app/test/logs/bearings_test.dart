@@ -248,8 +248,12 @@ void main() {
     await tester.tap(find.byTooltip('Layers'));
     await tester.pumpAndSettle();
     expect(find.text('3 on-board bearings for tag 7.'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('layer-wedges')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('layer-wedges')));
     await tester.pump();
+    await tester.ensureVisible(find.byKey(const ValueKey('estimate-position')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('estimate-position')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('bearing-wedges')), findsNothing);

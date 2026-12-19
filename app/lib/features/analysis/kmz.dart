@@ -158,6 +158,7 @@ class KmzContent {
     this.estimate,
     this.estimateName = 'Position estimate',
     this.slopeBearing,
+    this.knownTag,
   });
 
   final String name, description, valueName;
@@ -183,6 +184,9 @@ class KmzContent {
 
   /// The surface-slope bearing (experimental), when it is on the map.
   final KmlLine? slopeBearing;
+
+  /// The known tag position (testing), when one is set.
+  final (double lat, double lon)? knownTag;
 }
 
 /// The KML text and the files that go beside it in the archive.
@@ -226,6 +230,11 @@ class KmzContent {
   if (k.bearings.isNotEmpty) {
     b.write('<Style id="bearing"><LineStyle><color>FF1673F9</color>'
         '<width>3</width></LineStyle></Style>\n');
+  }
+  if (k.knownTag != null) {
+    b.write('<Style id="known"><IconStyle><color>FF271811</color>'
+        '<scale>1.6</scale><Icon><href>files/dot.png</href></Icon>'
+        '</IconStyle></Style>\n');
   }
   if (k.slopeBearing != null) {
     b.write('<Style id="slope"><LineStyle><color>FFA6B814</color>'
@@ -369,6 +378,15 @@ class KmzContent {
         '<Placemark><name>${_escape(k.estimateName)}</name><styleUrl>#estimate</styleUrl>'
         '<Point><altitudeMode>clampToGround</altitudeMode>'
         '<coordinates>${_f(e.$2, 8)},${_f(e.$1, 8)},0</coordinates></Point>'
+        '</Placemark>\n</Folder>\n');
+  }
+
+  if (k.knownTag != null) {
+    final t = k.knownTag!;
+    b.write('<Folder><name>Known tag position (testing)</name>\n'
+        '<Placemark><name>Known tag (testing)</name><styleUrl>#known</styleUrl>'
+        '<Point><altitudeMode>clampToGround</altitudeMode>'
+        '<coordinates>${_f(t.$2, 8)},${_f(t.$1, 8)},0</coordinates></Point>'
         '</Placemark>\n</Folder>\n');
   }
 

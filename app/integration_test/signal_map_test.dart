@@ -212,5 +212,25 @@ void main() {
     await tester.tapAt(box.localToGlobal(at));
     await _wait(tester, const Duration(seconds: 1));
     await _picture(tester, 'rotation_plot');
+    Navigator.of(tester.element(find.byKey(const ValueKey('rotation-sheet')))).pop();
+    await _wait(tester, const Duration(seconds: 1));
+
+    // The simulator's transmitter as the known tag position, then the
+    // estimate: the card says how far the estimate landed from it.
+    await tester.tap(find.byTooltip('Layers'));
+    await _wait(tester, const Duration(seconds: 1));
+    await tester.ensureVisible(find.byKey(const ValueKey('known-tag-entry')));
+    await tester.enterText(find.byKey(const ValueKey('known-tag-entry')),
+        '35.181741, -111.656720');
+    await tester.tap(find.byKey(const ValueKey('known-tag-set')));
+    await _wait(tester, const Duration(seconds: 1));
+    await tester.ensureVisible(find.byKey(const ValueKey('estimate-position')));
+    await tester.tap(find.byKey(const ValueKey('estimate-position')));
+    await _wait(tester, const Duration(seconds: 3));
+    await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('known-tag')),
+        matching: find.byType(GestureDetector)), warnIfMissed: false);
+    await _wait(tester, const Duration(seconds: 1));
+    await _picture(tester, 'known_tag');
   });
 }
