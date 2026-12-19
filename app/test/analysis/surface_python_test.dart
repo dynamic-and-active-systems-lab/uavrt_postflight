@@ -168,4 +168,19 @@ void main() {
     }
     expect(coverages.last, greaterThan(coverages.first));
   });
+
+  test('the signal-strength range selects as the Python plotter does', () {
+    // pulseplotter.py's SNR Range, (snr >= lo) & (snr <= hi), with the
+    // field review's tag and confirmed filters; the bounds land exactly on
+    // pulses' values.
+    final e = jsonDecode(File('$_dir/one_lobe.snr_range.json').readAsStringSync())
+        as Map<String, Object?>;
+    final read = PulseLogReader.readBytes(File('$_dir/one_lobe.csv').readAsBytesSync());
+    for (final c in (e['cases']! as List).cast<Map<String, Object?>>()) {
+      final r = (c['snr_range']! as List).cast<num>();
+      final sel = PulseSelection(tagId: 42, snrRange: (r[0].toDouble(), r[1].toDouble()));
+      expect(selectPulses(read.pythonRecords, sel), (c['selected']! as List).cast<int>(),
+          reason: 'range $r');
+    }
+  });
 }

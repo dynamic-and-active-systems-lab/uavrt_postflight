@@ -137,6 +137,9 @@ void main() {
     expect(find.byKey(const ValueKey('signal-surface')), findsOneWidget);
     expect(find.byKey(const ValueKey('strongest-signal')), findsOneWidget);
 
+    expect(find.byKey(const ValueKey('snr-range')), findsOneWidget);
+    expect(find.textContaining('removes pulses'), findsWidgets);
+
     // Cruise only cuts the climb and the descent (the log climbs and
     // descends at 4 m a pulse to 60 m).
     await tester.tap(find.byKey(const ValueKey('cruise-only')));

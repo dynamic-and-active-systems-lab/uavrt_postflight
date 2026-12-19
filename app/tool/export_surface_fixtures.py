@@ -235,6 +235,25 @@ def answer(table, kw):
     return out
 
 
+def snr_range_selections():
+    """python/pulseplotter.py's SNR Range with the field review's other
+    filters: select_pulses(...) & (snr >= lo) & (snr <= hi), inclusive, NaN
+    failing. Bounds land exactly on pulses' values to test the edges."""
+    from analysis import select_pulses
+    table, _ = read_pulse_table(os.path.join(OUT, "one_lobe.csv"))
+    tag = table.tag_id == 42
+    snr = table.snr[tag & np.isfinite(table.snr)]
+    cases = []
+    for lo, hi in ((float(np.sort(snr)[20]), float(np.sort(snr)[-20])),
+                   (float(np.median(snr)), float(np.max(snr))),
+                   (float(np.min(snr)), float(np.min(snr)))):
+        base = select_pulses(table, tag_id=42, confirmed_only=True)
+        keep = base & (table.snr >= lo) & (table.snr <= hi)
+        cases.append({"snr_range": [lo, hi], "selected": [int(i) for i in np.flatnonzero(keep)]})
+    with open(os.path.join(OUT, "one_lobe.snr_range.json"), "w") as f:
+        json.dump({"log": "one_lobe.csv", "tag_id": 42, "cases": cases}, f)
+
+
 def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "--review":
         table, _ = read_pulse_table(sys.argv[2])
@@ -259,6 +278,7 @@ def main():
             "%dx%d at %.2f m (%s)" % (g["nx"], g["ny"], g["res_m"], g["rule"]) if g else "none",
             len(a["peaks"]),
             ", weak" if a["quality"].get("weak") else ""))
+    snr_range_selections()
 
 
 if __name__ == "__main__":

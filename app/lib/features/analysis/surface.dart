@@ -38,9 +38,15 @@ class PulseSelection {
     this.confirmedOnly = true,
     this.timeRange,
     this.altRange,
+    this.snrRange,
   });
 
   final double tagId;
+
+  /// Signal strength, dB: python/pulseplotter.py's "SNR Range" slider,
+  /// `(snr >= lo) & (snr <= hi)`. It removes pulses; the signal floor
+  /// only hides map cells.
+  final (double, double)? snrRange;
   final bool confirmedOnly;
 
   /// In the log's start_time_seconds.
@@ -75,6 +81,11 @@ class PulseSelection {
     if (a != null) {
       final lo = math.min(a.$1, a.$2), hi = math.max(a.$1, a.$2);
       if (!(r.altRel >= lo && r.altRel <= hi)) return false;
+    }
+    final n = snrRange;
+    if (n != null) {
+      final lo = math.min(n.$1, n.$2), hi = math.max(n.$1, n.$2);
+      if (!(r.snr >= lo && r.snr <= hi)) return false;
     }
     return true;
   }

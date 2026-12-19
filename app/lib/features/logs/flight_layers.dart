@@ -124,8 +124,12 @@ class FlightView {
     this.rotations = const [],
     this.timeRange,
     this.altRange,
+    this.snrBounds,
     this.colorBy = PulseProperty.snr,
   });
+
+  /// The signal strength bounds, dB (inclusive; null for none).
+  final (double, double)? snrBounds;
 
   /// What the pulses (and the signal map) are colored by.
   final PulseProperty colorBy;
@@ -162,9 +166,10 @@ class FlightView {
         confirmedOnly: confirmedOnly,
         timeRange: timeRange,
         altRange: altRange,
+        snrRange: snrBounds,
       );
 
-  bool get bounded => timeRange != null || altRange != null;
+  bool get bounded => timeRange != null || altRange != null || snrBounds != null;
 
   /// The folder's rotation logs, read: one list of pulses per rotation.
   final List<List<PulseRecord>> rotations;
@@ -190,6 +195,7 @@ class FlightView {
     List<List<PulseRecord>>? rotations,
     (double, double)? timeRange,
     (double, double)? altRange,
+    (double, double)? snrBounds,
     bool clearBounds = false,
     PulseProperty? colorBy,
   }) =>
@@ -202,6 +208,7 @@ class FlightView {
         rotations: rotations ?? this.rotations,
         timeRange: clearBounds ? null : timeRange ?? this.timeRange,
         altRange: clearBounds ? null : altRange ?? this.altRange,
+        snrBounds: clearBounds ? null : snrBounds ?? this.snrBounds,
         colorBy: colorBy ?? this.colorBy,
       );
 

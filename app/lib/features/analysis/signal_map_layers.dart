@@ -358,6 +358,9 @@ class _SignalPanelState extends State<SignalPanel> {
     final aMin = _lo(all.map((r) => r.altRel)).floorToDouble();
     final aMax = _hi(all.map((r) => r.altRel)).ceilToDouble();
     final first = _lo(logAll.map((r) => r.startTimeSeconds));
+    final sMin = _lo(all.map((r) => r.snr)).floorToDouble();
+    final sMax = _hi(all.map((r) => r.snr)).ceilToDouble();
+    final sr = v.snrBounds ?? (sMin, sMax);
     final canBound = all.length >= 2 && tMax > tMin;
     final tr = v.timeRange ?? (tMin, tMax);
     final ar = v.altRange ?? (aMin, aMax);
@@ -496,6 +499,35 @@ class _SignalPanelState extends State<SignalPanel> {
                 style: small),
           ),
         ]),
+      if (sMax > sMin)
+        Row(children: [
+          SizedBox(width: 60, child: label('Signal')),
+          Expanded(
+            child: SliderTheme(
+              data: dense,
+              child: RangeSlider(
+                key: const ValueKey('snr-range'),
+                min: sMin,
+                max: sMax,
+                values: RangeValues(sr.$1.clamp(sMin, sMax), sr.$2.clamp(sMin, sMax)),
+                onChanged: (x) =>
+                    widget.onView(v.copyWith(snrBounds: (x.start, x.end)), live: true),
+                onChangeEnd: (x) =>
+                    widget.onView(v.copyWith(snrBounds: (x.start, x.end)), live: false),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: valueWidth,
+            child: Text(
+                compact
+                    ? '${sr.$1.round()}–${sr.$2.round()} dB'
+                    : '${sr.$1.toStringAsFixed(1)} – ${sr.$2.toStringAsFixed(1)} dB\n'
+                        'removes pulses',
+                key: const ValueKey('snr-range-label'),
+                style: small),
+          ),
+        ]),
       Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 6,
@@ -566,9 +598,10 @@ class _SignalPanelState extends State<SignalPanel> {
         child: Text(
           _exportNote ??
               _cruiseNote ??
-              'Cruise only keeps the time the drone held its median altitude, '
-                  '± the band, cutting takeoff and landing: for constant-altitude '
-                  'flights, not terrain following.',
+              'Signal removes pulses outside its range; Floor only hides map '
+                  'cells. Cruise only keeps the time the drone held its median '
+                  'altitude, ± the band, cutting takeoff and landing: for '
+                  'constant-altitude flights, not terrain following.',
           key: const ValueKey('export-note'),
           style: small,
         ),
