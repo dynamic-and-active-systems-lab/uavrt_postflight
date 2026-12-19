@@ -7,6 +7,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme/new_look.dart';
+import '../analysis/surface.dart' show PulseSelection;
 import '../map/widgets/map_glass.dart';
 import 'flight_folder.dart';
 import 'flights_screen.dart';
@@ -121,7 +122,25 @@ class FlightView {
     this.showPath = true,
     this.telemetry,
     this.rotations = const [],
+    this.timeRange,
+    this.altRange,
   });
+
+  /// The time and altitude bounds the person set (inclusive; null for
+  /// none), in the log's start_time_seconds and metres above launch.
+  /// Pulses outside them are not drawn and not in the signal map.
+  final (double, double)? timeRange;
+  final (double, double)? altRange;
+
+  /// The pulses kept, as the signal map selects them.
+  PulseSelection get selection => PulseSelection(
+        tagId: tag.toDouble(),
+        confirmedOnly: confirmedOnly,
+        timeRange: timeRange,
+        altRange: altRange,
+      );
+
+  bool get bounded => timeRange != null || altRange != null;
 
   /// The folder's rotation logs, read: one list of pulses per rotation.
   final List<List<PulseRecord>> rotations;
@@ -145,6 +164,9 @@ class FlightView {
     bool? showPath,
     TelemetryPath? telemetry,
     List<List<PulseRecord>>? rotations,
+    (double, double)? timeRange,
+    (double, double)? altRange,
+    bool clearBounds = false,
   }) =>
       FlightView(
         flight: flight,
@@ -153,6 +175,8 @@ class FlightView {
         showPath: showPath ?? this.showPath,
         telemetry: telemetry ?? this.telemetry,
         rotations: rotations ?? this.rotations,
+        timeRange: clearBounds ? null : timeRange ?? this.timeRange,
+        altRange: clearBounds ? null : altRange ?? this.altRange,
       );
 
   /// Where the aircraft was by the pulse log: every pulse of every tag in
@@ -178,11 +202,21 @@ class FlightView {
         : 'Flight path from the pulse positions ($why)';
   }
 
-  /// The pulses drawn: [tag]'s, confirmed only when [confirmedOnly].
-  List<PulseRecord> get pulses => [
+  /// [tag]'s pulses, confirmed only when [confirmedOnly], before the time
+  /// and altitude bounds: what the bounds' sliders range over.
+  List<PulseRecord> get tagPulses => [
         for (final r in flight.read.records)
           if (r.tagId.round() == tag && (!confirmedOnly || r.confirmed)) r,
       ];
+
+  /// The pulses drawn: [tagPulses] inside the time and altitude bounds.
+  List<PulseRecord> get pulses {
+    final sel = selection;
+    return [
+      for (final r in tagPulses)
+        if (sel.keeps(r)) r,
+    ];
+  }
 
   /// The signal strength range of [pulses], for the colors and the legend.
   ({double min, double max})? get snrRange {
@@ -233,8 +267,11 @@ Color snrColor(double snr, ({double min, double max}) range) {
 /// (`DesignTokens.navigationLineDark`), apart from every pulse color.
 const telemetryPathColor = Color(0xFF38BDF8);
 
-List<Widget> flightLayers(FlightView view) {
-  final range = view.snrRange;
+/// [colorRange] overrides the pulses' own range, so they share the signal
+/// map's colors when it is drawn.
+List<Widget> flightLayers(FlightView view,
+    {({double min, double max})? colorRange}) {
+  final range = colorRange ?? view.snrRange;
   final pulses = [...view.pulses]..sort((a, b) => a.snr.compareTo(b.snr));
   return [
     if (view.showPath)

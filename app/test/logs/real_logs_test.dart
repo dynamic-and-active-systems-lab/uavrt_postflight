@@ -16,7 +16,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:uavrt_field_review/features/logs/pulse_log_reader.dart';
 
-List<File> _realLogs() {
+List<File> realLogs() {
   final home = Platform.environment['HOME'] ?? '';
   final roots = [
     Platform.environment['UAVRT_FLIGHT_DATA'] ??
@@ -45,7 +45,7 @@ bool _same(double a, double b) =>
 
 void main() {
   final optIn = Platform.environment['UAVRT_REAL_LOGS'] == '1';
-  final logs = optIn ? _realLogs() : const <File>[];
+  final logs = optIn ? realLogs() : const <File>[];
 
   test('every real log reads as the Python reads it', () async {
     final python = await Process.start(

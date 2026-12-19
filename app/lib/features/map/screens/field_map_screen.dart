@@ -5,6 +5,8 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../core/location/device_location.dart';
 import '../../../core/theme/new_look.dart';
+import '../../analysis/signal_map_layers.dart';
+import '../../analysis/surface.dart' show SignalMap;
 import '../../logs/bearing_layers.dart';
 import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
@@ -80,9 +82,77 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
   TlogBearing? _selectedBearing;
   BearingEstimate? _estimate;
 
+  /// The signal map: what is shown, the map for the open flight's
+  /// selection, its picture, and whether its card is open.
+  SignalMapSetting _signalSetting = const SignalMapSetting();
+  SignalMap? _signal;
+  Uint8List? _surfacePng;
+  bool _strongestCard = false;
+  int _signalRun = 0;
+
+  /// The colors the pulses and the legend use: the signal map's range when
+  /// it is drawn, so the two read alike; the pulses' own otherwise.
+  ({double min, double max})? get _signalColors {
+    final m = _signal;
+    if (m?.grid == null || _surfacePng == null) return null;
+    final r = m!.valueRange;
+    return (min: r.$1, max: r.$2);
+  }
+
   void _clearCards() {
     _selected = null;
     _selectedBearing = null;
+    _strongestCard = false;
+  }
+
+  /// Recomputes the signal map for the open flight, off the UI thread; a
+  /// newer request wins over one still running.
+  Future<void> _updateSignal({bool floorOnly = false}) async {
+    final run = ++_signalRun;
+    final f = _flight;
+    if (f == null || !_signalSetting.show) {
+      setState(() {
+        _signal = null;
+        _surfacePng = null;
+        _strongestCard = false;
+      });
+      return;
+    }
+    var m = _signal;
+    if (!floorOnly || m == null) {
+      m = await computeSignalMap(f);
+      if (!mounted || run != _signalRun) return;
+    }
+    final floorDb = _signalSetting.floorDb;
+    final done = m;
+    final png = done.grid == null
+        ? null
+        : await surfacePngOffThread(done, floorDb);
+    if (!mounted || run != _signalRun) return;
+    setState(() {
+      _signal = done;
+      _surfacePng = png;
+      if (done.strongest == null) _strongestCard = false;
+    });
+  }
+
+  Future<void> _openSignalMap() async {
+    final f = _flight;
+    if (f == null) return;
+    await showSignalMapSheet(
+      context,
+      view: f,
+      setting: _signalSetting,
+      onView: (v) {
+        setState(() => _flight = v);
+        _updateSignal();
+      },
+      onSetting: (s) {
+        final floorOnly = s.show == _signalSetting.show;
+        setState(() => _signalSetting = s);
+        _updateSignal(floorOnly: floorOnly);
+      },
+    );
   }
 
   final _location = DeviceLocation.instance;
@@ -141,8 +211,11 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     setState(() {
       _flight = view;
       _estimate = null;
+      _signal = null;
+      _surfacePng = null;
       _clearCards();
     });
+    _updateSignal();
     _mapController.fitCamera(fitFlight(view));
     // The folder's rotation logs, for the pulse roses.
     final rotations = <List<PulseRecord>>[];
@@ -165,6 +238,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     final changed = await showFlightSheet(context, view);
     if (changed != null && mounted) {
       setState(() => _flight = changed);
+      _updateSignal();
       if (changed.showPath != view.showPath) {
         await FlightPathSetting.save(changed.showPath);
       }
@@ -336,7 +410,10 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 ),
                 children: [
                   BasemapLayers(category: _category),
-                  if (_flight != null) ...flightLayers(_flight!),
+                  if (_flight != null && _signal?.grid != null && _surfacePng != null)
+                    ...surfaceLayers(_signal!, _surfacePng!),
+                  if (_flight != null)
+                    ...flightLayers(_flight!, colorRange: _signalColors),
                   if (_flight != null && _layers.roses) ..._roseLayers(),
                   if (_estimate != null) ...estimateLayers(_estimate!, _layers),
                   if (_flight != null)
@@ -349,6 +426,13 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                         _selectedBearing = b;
                       }),
                     ),
+                  if (_flight != null && _signal != null)
+                    ...peakLayers(_signal!,
+                        onTap: () => setState(() {
+                              _clearCards();
+                              _estimate = null;
+                              _strongestCard = true;
+                            })),
                   // TriTrack's position dot: the theme's green, a white rim.
                   if (_location.position != null)
                     MarkerLayer(
@@ -415,8 +499,8 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                   if (_flight != null) ...[
                     FlightTagPill(view: _flight!, onTap: _openFlightSheet),
                     const SizedBox(height: 8),
-                    if (_flight!.snrRange != null) ...[
-                      SnrLegend(range: _flight!.snrRange!),
+                    if ((_signalColors ?? _flight!.snrRange) != null) ...[
+                      SnrLegend(range: (_signalColors ?? _flight!.snrRange)!),
                       const SizedBox(height: 8),
                     ],
                     if (_flight!.showPath) ...[
@@ -447,6 +531,18 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_strongestCard && _signal?.strongest != null) ...[
+                    Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: strongestCard(
+                            _signal!, _flight!.tag, _signalSetting.floorDb,
+                            onClose: () => setState(() => _strongestCard = false)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   if (_selectedBearing != null || _estimate != null) ...[
                     Align(
                       alignment: Alignment.bottomLeft,
@@ -538,6 +634,13 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                       tooltip: 'Layers',
                       icon: const Icon(Icons.layers_outlined),
                       onPressed: _openLayers,
+                    ),
+                    const SizedBox(height: NewLook.mapButtonGap),
+                    MapRoundButton(
+                      key: const ValueKey('map-signal-button'),
+                      tooltip: 'Signal map',
+                      icon: const Icon(Icons.blur_on),
+                      onPressed: _openSignalMap,
                     ),
                     const SizedBox(height: NewLook.mapButtonGap),
                   ],

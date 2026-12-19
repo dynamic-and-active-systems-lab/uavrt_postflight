@@ -1,0 +1,131 @@
+// On-Mac pictures of the signal map, on the made-up flights in
+// test/fixtures/surface (near NAU), run with both keys:
+//
+//   flutter test integration_test/signal_map_test.dart -d macos \
+//     --dart-define-from-file=<PRIVATE/keys>/esri_key-uavrt_postflight.json \
+//     --dart-define-from-file=<PRIVATE/keys>/maptiler_key-uavrt_postflight.json
+//
+// Stage them first in the app's own temporary folder (the sandboxed app
+// reads nothing else), one session folder each:
+//   .../Data/tmp/picked-signal/TagTracker-Session-2026-12-19-10-00-00-000/
+//       Pulse-2026-12-19-10-00-00-000.csv   (one_lobe.csv)
+//   .../Data/tmp/picked-signal/TagTracker-Session-2026-12-19-11-00-00-000/
+//       Pulse-2026-12-19-11-00-00-000.csv   (two_lobes.csv)
+// The pictures go to the app's temporary folder.
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:uavrt_field_review/core/theme/app_theme.dart';
+import 'package:uavrt_field_review/features/logs/flight_folder.dart';
+import 'package:uavrt_field_review/features/logs/log_sources.dart';
+import 'package:uavrt_field_review/features/map/screens/field_map_screen.dart';
+
+final _shot = GlobalKey();
+
+class _PickedFolder extends LogSources {
+  _PickedFolder(this.folder);
+  final Directory folder;
+  @override
+  Future<Directory?> pickFolder() async => folder;
+  @override
+  Future<bool> allFilesAccess({bool ask = false}) async => true;
+  @override
+  Future<Directory?> removableDriveLogs() async => null;
+}
+
+Future<void> _wait(WidgetTester tester, Duration d) async {
+  final end = DateTime.now().add(d);
+  while (DateTime.now().isBefore(end)) {
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)));
+    await tester.pump();
+  }
+}
+
+Future<void> _picture(WidgetTester tester, String name) async {
+  await tester.runAsync(() async {
+    final boundary =
+        _shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+    final image = await boundary.toImage(pixelRatio: 1);
+    final png = await image.toByteData(format: ui.ImageByteFormat.png);
+    final path = '${(await getTemporaryDirectory()).path}/$name.png';
+    await File(path).writeAsBytes(png!.buffer.asUint8List());
+    debugPrint('PICTURE $path');
+  });
+}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('the signal map on made-up flights', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 760));
+    final picked = Directory('${Platform.environment['HOME']}/tmp/picked-signal');
+    expect(picked.existsSync(), isTrue, reason: 'stage logs in ${picked.path}');
+    LogSources.instance = _PickedFolder(picked);
+    final library = FlightLibrary();
+    for (final f in await library.list()) {
+      await library.delete(f);
+    }
+    await tester.pumpWidget(RepaintBoundary(
+      key: _shot,
+      child: MaterialApp(
+        theme: AppTheme.light(),
+        debugShowCheckedModeBanner: false,
+        home: const FieldMapScreen(),
+      ),
+    ));
+    await _wait(tester, const Duration(seconds: 2));
+    Future<void> open(String log) async {
+      await tester.tap(find.byTooltip('Flights'));
+      await _wait(tester, const Duration(seconds: 1));
+      if (find.text(log).evaluate().isEmpty) {
+        await tester.tap(find.byKey(const ValueKey('flights-open-folder')));
+        await _wait(tester, const Duration(seconds: 4));
+      }
+      await tester.tap(find.text(log));
+      await _wait(tester, const Duration(seconds: 6));
+    }
+
+    Future<void> sheet() async {
+      await tester.tap(find.byTooltip('Signal map'));
+      await _wait(tester, const Duration(seconds: 1));
+    }
+
+    Future<void> closeSheet() async {
+      Navigator.of(tester.element(find.byKey(const ValueKey('signal-map-sheet'))))
+          .pop();
+      await _wait(tester, const Duration(seconds: 1));
+    }
+
+    await open('Pulse log 10:00:00');
+    await sheet();
+    await tester.tap(find.byKey(const ValueKey('signal-map-show')));
+    await _wait(tester, const Duration(seconds: 2));
+    await _picture(tester, 'signal_sheet');
+    await closeSheet();
+    await _picture(tester, 'signal_map');
+    await tester.tap(find.byKey(const ValueKey('strongest-signal')),
+        warnIfMissed: false);
+    await _wait(tester, const Duration(seconds: 1));
+    await _picture(tester, 'signal_card');
+    await tester.tap(find.byTooltip('Close'));
+    await sheet();
+    await tester.tap(find.byKey(const ValueKey('cruise-only')));
+    await _wait(tester, const Duration(seconds: 2));
+    await _picture(tester, 'signal_cruise_sheet');
+    await closeSheet();
+    await _picture(tester, 'signal_cruise');
+
+    await open('Pulse log 11:00:00');
+    await _wait(tester, const Duration(seconds: 2));
+    await tester.tap(find.byKey(const ValueKey('strongest-signal')),
+        warnIfMissed: false);
+    await _wait(tester, const Duration(seconds: 1));
+    await _picture(tester, 'signal_two_lobes');
+  });
+}
