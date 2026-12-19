@@ -124,8 +124,9 @@ const _wgs84A = 6378137.0;
 const _wgs84F = 1.0 / 298.257223563;
 const _e2 = _wgs84F * (2.0 - _wgs84F);
 
-double _rad(double d) => d * math.pi / 180.0;
-double _deg(double r) => r * 180.0 / math.pi;
+// numpy's radians and degrees: one multiplication by the ratio.
+double _rad(double d) => d * (math.pi / 180.0);
+double _deg(double r) => r * (180.0 / math.pi);
 
 /// Flat-earth local east/north, metres, about [homeLat], [homeLon].
 class LocalFrame {

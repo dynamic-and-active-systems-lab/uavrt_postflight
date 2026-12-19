@@ -41,16 +41,19 @@ class DeviceLogSources extends LogSources {
     Future<Uri?> Function()? pick,
     MethodChannel? channel,
     bool? android,
+    bool? ios,
   })  : _pick = pick ??
             (() => FilePicker.pickDirectory(
                   dialogTitle: 'Choose a folder of TagTracker logs',
                 )),
         _channel = channel ?? pickedFolderChannel,
-        _android = android ?? Platform.isAndroid;
+        _android = android ?? Platform.isAndroid,
+        _ios = ios ?? Platform.isIOS;
 
   final Future<Uri?> Function() _pick;
   final MethodChannel _channel;
   final bool _android;
+  final bool _ios;
 
   @visibleForTesting
   static const pickedFolderChannel =
@@ -75,6 +78,25 @@ class DeviceLogSources extends LogSources {
           'The folder picker failed: ${e.message ?? e.code}');
     }
     if (uri == null) return null;
+    // On iOS a folder from Files (iCloud Drive, On My iPhone, a USB drive)
+    // is security-scoped: it can be read only between
+    // startAccessingSecurityScopedResource and stop, so AppDelegate.swift
+    // copies its logs out in that window, as Android does through its
+    // document access.
+    if (_ios && uri.scheme == 'file') {
+      try {
+        final path =
+            await _channel.invokeMethod<String>('copyLogs', {'uri': '$uri'});
+        if (path == null) {
+          throw const PickedFolderException('iOS returned no folder.');
+        }
+        return Directory(path);
+      } on PlatformException catch (e) {
+        throw PickedFolderException(
+            'iOS would not let the app read that folder '
+            '(${e.message ?? e.code}).');
+      }
+    }
     if (uri.scheme == 'file') return Directory(uri.toFilePath());
     if (!_android || uri.scheme != 'content') {
       throw PickedFolderException('This kind of folder cannot be read: $uri');
@@ -96,7 +118,8 @@ class DeviceLogSources extends LogSources {
   @override
   Future<void> donePicking(Directory picked) async {
     // Only the app's own temporary copy, never a folder picked on a Mac.
-    if (_android && picked.path.contains('/cache/picked/')) {
+    if ((_android && picked.path.contains('/cache/picked/')) ||
+        (_ios && picked.path.contains('/tmp/picked/'))) {
       try {
         await picked.parent.delete(recursive: true);
       } on FileSystemException {

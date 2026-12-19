@@ -230,6 +230,7 @@ Future<void> showSignalMapSheet(
   required SignalMapSetting setting,
   required ValueChanged<FlightView> onView,
   required ValueChanged<SignalMapSetting> onSetting,
+  required Future<String?> Function() onExport,
 }) {
   var v = view;
   var s = setting;
@@ -243,6 +244,7 @@ Future<void> showSignalMapSheet(
   final aMax = hi(all.map((r) => r.altRel)).ceilToDouble();
   final first = lo(logAll.map((r) => r.startTimeSeconds));
   String? cruiseNote;
+  String? exportNote;
 
   return showModalBottomSheet<void>(
     context: context,
@@ -398,6 +400,34 @@ Future<void> showSignalMapSheet(
                         : null,
                   ),
                 ],
+              ),
+              const Divider(),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: FilledButton.icon(
+                  key: const ValueKey('export-kmz'),
+                  icon: const Icon(Icons.public),
+                  label: const Text('Export for Google Earth'),
+                  onPressed: () async {
+                    final where = await onExport();
+                    if (where != null) {
+                      setSheet(() => exportNote = 'Saved to $where.');
+                    }
+                  },
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  exportNote ??
+                      'A KMZ of what the map shows: the signal map and its '
+                          'contour lines, the pulses kept, the strongest signal '
+                          'and lobes, and the flight path, bearings and estimate '
+                          'when they are on.',
+                  key: const ValueKey('export-note'),
+                  style: small,
+                ),
               ),
             ],
           ),

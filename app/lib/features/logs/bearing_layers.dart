@@ -310,13 +310,13 @@ class PulseRose {
     return PulseRose(LatLng(lat / usable.length, lon / usable.length), maxima);
   }
 
-  /// The petals, as polygons.
-  List<Polygon> petals() {
+  /// The petals, as polygons; [hitValue] lets a tap on one be told apart.
+  List<Polygon<Object>> petals({Object? hitValue}) {
     final values = sectorMaxSnr.whereType<double>();
     if (values.isEmpty) return const [];
     final hi = values.reduce(math.max);
     final lo = values.reduce(math.min);
-    final out = <Polygon>[];
+    final out = <Polygon<Object>>[];
     for (var s = 0; s < sectors; s++) {
       final v = sectorMaxSnr[s];
       if (v == null) continue;
@@ -335,6 +335,7 @@ class PulseRose {
         color: BearingStyle.ray.withValues(alpha: 0.25 + 0.4 * frac),
         borderColor: Colors.white.withValues(alpha: 0.8),
         borderStrokeWidth: 1,
+        hitValue: hitValue,
       ));
     }
     return out;

@@ -5,12 +5,18 @@ import 'package:latlong2/latlong.dart';
 
 import '../../../core/location/device_location.dart';
 import '../../../core/theme/new_look.dart';
+import '../../analysis/kmz.dart' show KmlLine;
+import '../../analysis/kmz_export.dart';
+import '../../analysis/kmz_save.dart';
 import '../../analysis/signal_map_layers.dart';
+import '../../../localization/coordinate_projection.dart' show GeoPoint;
+import '../services/geo_math.dart' show destinationPoint;
 import '../../analysis/surface.dart' show SignalMap;
 import '../../logs/bearing_layers.dart';
 import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
 import '../../logs/pulse_log_reader.dart';
+import '../../logs/rotation_plot.dart';
 import '../../logs/tlog_reader.dart';
 import '../../logs/flights_screen.dart';
 import '../../offline/screens/offline_maps_screen.dart';
@@ -152,7 +158,50 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
         setState(() => _signalSetting = s);
         _updateSignal(floorOnly: floorOnly);
       },
+      onExport: _exportKmz,
     );
+  }
+
+  /// The Google Earth export of what the map shows. Returns where it went.
+  Future<String?> _exportKmz() async {
+    final f = _flight;
+    if (f == null) return null;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final map = _signal ?? await computeSignalMap(f);
+      final bearings = _layers.bearings
+          ? [
+              for (final b in drawableBearings(f.bearings, f.tag))
+                () {
+                  final end = destinationPoint(GeoPoint(b.position!.lat, b.position!.lon),
+                      b.bearingDeg, BearingStyle.rayMeters);
+                  return KmlLine(
+                    'Tag ${b.tagId} ${b.bearingDeg.toStringAsFixed(1)}°',
+                    [(b.position!.lat, b.position!.lon), (end.latitude, end.longitude)],
+                    description: 'r² ${b.rSquared.toStringAsFixed(2)}, '
+                        '${b.validSlices} slices, ${b.utc.toIso8601String()}',
+                  );
+                }(),
+            ]
+          : const <KmlLine>[];
+      final p = _estimate?.position;
+      final name = f.flight.log.file.uri.pathSegments.last.replaceAll('.csv', '');
+      final content = signalMapKmzContent(
+        name: name,
+        tag: f.tag,
+        records: f.flight.read.pythonRecords,
+        map: map,
+        floorDb: _signalSetting.floorDb,
+        track: f.showPath ? [for (final q in f.track) (q.latitude, q.longitude)] : const [],
+        bearings: bearings,
+        estimate: p == null ? null : (p.latitude, p.longitude),
+      );
+      final bytes = await buildKmzOffThread(content);
+      return await KmzSaver.instance.save(bytes, '${name}_tag${f.tag}.kmz');
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Could not export: $e')));
+      return null;
+    }
   }
 
   final _location = DeviceLocation.instance;
@@ -245,19 +294,44 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     }
   }
 
-  /// The pulse roses of the open flight's rotations, for its tag.
+  /// Which rose petal a tap fell on: its rotation's index.
+  final LayerHitNotifier<Object> _roseHits = ValueNotifier(null);
+
+  /// The pulse roses of the open flight's rotations, for its tag. A tap on
+  /// one opens that rotation's bearing plot.
   List<Widget> _roseLayers() {
     final f = _flight!;
-    final petals = <Polygon>[];
-    for (final rot in f.rotations) {
+    final petals = <Polygon<Object>>[];
+    for (var i = 0; i < f.rotations.length; i++) {
       final rose = PulseRose.of([
-        for (final p in rot)
+        for (final p in f.rotations[i])
           if (p.tagId.round() == f.tag && (!f.confirmedOnly || p.confirmed)) p,
       ]);
-      if (rose != null) petals.addAll(rose.petals());
+      if (rose != null) petals.addAll(rose.petals(hitValue: i));
     }
     if (petals.isEmpty) return const [];
-    return [PolygonLayer(key: const ValueKey('pulse-roses'), polygons: petals)];
+    return [
+      GestureDetector(
+        onTap: () {
+          final hit = _roseHits.value?.hitValues;
+          if (hit == null || hit.isEmpty) return;
+          _openRotation(hit.first as int);
+        },
+        child: PolygonLayer<Object>(
+          key: const ValueKey('pulse-roses'),
+          polygons: petals,
+          hitNotifier: _roseHits,
+        ),
+      ),
+    ];
+  }
+
+  Future<void> _openRotation(int index) async {
+    final f = _flight;
+    if (f == null || index >= f.rotations.length) return;
+    final data = RotationPlotData.of(index + 1, f.rotations[index], f.tag, f.bearings);
+    if (data == null) return;
+    await showRotationSheet(context, data);
   }
 
   /// TriTrack's Layers sheet, for the bearing layers, and Estimate position.
@@ -412,12 +486,19 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                   BasemapLayers(category: _category),
                   if (_flight != null && _signal?.grid != null && _surfacePng != null)
                     ...surfaceLayers(_signal!, _surfacePng!),
+                  // Drawing-only layers ignore pointers: flutter_map's polygon
+                  // and line layers claim a tap inside any of their shapes,
+                  // which kept taps from the pulse roses under a bearing
+                  // wedge.
                   if (_flight != null)
-                    ...flightLayers(_flight!, colorRange: _signalColors),
+                    for (final w in flightLayers(_flight!, colorRange: _signalColors))
+                      IgnorePointer(child: w),
                   if (_flight != null && _layers.roses) ..._roseLayers(),
-                  if (_estimate != null) ...estimateLayers(_estimate!, _layers),
+                  if (_estimate != null)
+                    for (final w in estimateLayers(_estimate!, _layers))
+                      IgnorePointer(child: w),
                   if (_flight != null)
-                    ...bearingLayers(
+                    for (final w in bearingLayers(
                       drawableBearings(_flight!.bearings, _flight!.tag),
                       _layers,
                       selected: _selectedBearing,
@@ -425,7 +506,10 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                         _clearCards();
                         _selectedBearing = b;
                       }),
-                    ),
+                    ))
+                      w.key == const ValueKey('bearing-origins')
+                          ? w
+                          : IgnorePointer(child: w),
                   if (_flight != null && _signal != null)
                     ...peakLayers(_signal!,
                         onTap: () => setState(() {

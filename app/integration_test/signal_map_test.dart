@@ -20,12 +20,30 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
+import 'dart:typed_data';
+
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:uavrt_field_review/core/theme/app_theme.dart';
+import 'package:uavrt_field_review/features/analysis/kmz_save.dart';
+import 'package:uavrt_field_review/features/logs/bearing_layers.dart';
+import 'package:uavrt_field_review/features/logs/pulse_log_reader.dart';
 import 'package:uavrt_field_review/features/logs/flight_folder.dart';
 import 'package:uavrt_field_review/features/logs/log_sources.dart';
 import 'package:uavrt_field_review/features/map/screens/field_map_screen.dart';
 
 final _shot = GlobalKey();
+
+/// Writes the export to the app's temporary folder instead of a dialog.
+class _TmpKmz extends KmzSaver {
+  @override
+  Future<String?> save(Uint8List bytes, String fileName, {Rect? origin}) async {
+    final f = File('${(await getTemporaryDirectory()).path}/$fileName');
+    await f.writeAsBytes(bytes);
+    debugPrint('KMZ ${f.path}');
+    return f.path;
+  }
+}
 
 class _PickedFolder extends LogSources {
   _PickedFolder(this.folder);
@@ -127,5 +145,32 @@ void main() {
         warnIfMissed: false);
     await _wait(tester, const Duration(seconds: 1));
     await _picture(tester, 'signal_two_lobes');
+    await tester.tap(find.byTooltip('Close'));
+
+    // The Google Earth export, to the app's temporary folder.
+    KmzSaver.instance = _TmpKmz();
+    await sheet();
+    await tester.ensureVisible(find.byKey(const ValueKey('export-kmz')));
+    await tester.tap(find.byKey(const ValueKey('export-kmz')));
+    await _wait(tester, const Duration(seconds: 3));
+    await _picture(tester, 'export_sheet');
+    await closeSheet();
+
+    // The simulated session: tap its second rotation's pulse rose.
+    await open('Pulse log 21:42:35');
+    await _wait(tester, const Duration(seconds: 2));
+    final camera = MapCamera.of(
+        tester.element(find.byKey(const ValueKey('pulse-roses'))));
+    final rot = Directory('${picked.path}/TagTracker-Session-2026-12-18-21-35-28-615')
+        .listSync()
+        .whereType<File>()
+        .firstWhere((f) => f.path.endsWith('Rotation-2.csv'));
+    final rose = PulseRose.of(PulseLogReader.readBytes(rot.readAsBytesSync()).records)!;
+    final at = camera.latLngToScreenOffset(
+        LatLng(rose.center.latitude + 0.0002, rose.center.longitude - 0.0002));
+    final box = tester.renderObject(find.byKey(const ValueKey('main-map'))) as RenderBox;
+    await tester.tapAt(box.localToGlobal(at));
+    await _wait(tester, const Duration(seconds: 1));
+    await _picture(tester, 'rotation_plot');
   });
 }

@@ -8,6 +8,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uavrt_field_review/features/analysis/kmz_save.dart';
 import 'package:uavrt_field_review/features/analysis/png.dart';
 import 'package:uavrt_field_review/features/analysis/surface.dart';
 import 'package:uavrt_field_review/features/logs/log_sources.dart';
@@ -15,6 +16,18 @@ import 'package:uavrt_field_review/features/logs/pulse_log_reader.dart';
 import 'package:uavrt_field_review/main.dart';
 
 import '../logs/flights_test.dart' show FakeSources;
+
+/// Keeps the KMZ instead of opening a dialog.
+class _KeptKmz extends KmzSaver {
+  Uint8List? bytes;
+  String? name;
+  @override
+  Future<String?> save(Uint8List b, String n, {ui.Rect? origin}) async {
+    bytes = b;
+    name = n;
+    return '/tmp/$n';
+  }
+}
 
 void main() {
   group('Cruise only', () {
@@ -140,6 +153,25 @@ void main() {
     await settle();
     await tester.pump();
     expect(find.text('235 of 235 pulses kept'), findsOneWidget);
+
+    // Export for Google Earth: a zip holding doc.kml, the surface and the
+    // pulses.
+    final saved = _KeptKmz();
+    final saverBefore = KmzSaver.instance;
+    KmzSaver.instance = saved;
+    addTearDown(() => KmzSaver.instance = saverBefore);
+    await tester.ensureVisible(find.byKey(const ValueKey('export-kmz')));
+    await tester.tap(find.byKey(const ValueKey('export-kmz')));
+    await settle();
+    await tester.pump();
+    expect(saved.name, 'Pulse-2026-12-19-10-00-00-000_tag42.kmz');
+    expect(saved.bytes!.sublist(0, 4), [0x50, 0x4B, 0x03, 0x04]);
+    final text = String.fromCharCodes(saved.bytes!);
+    expect(text, contains('doc.kml'));
+    expect(text, contains('<GroundOverlay>'));
+    expect(text, contains('Pulses (tag 42)'));
+    expect(text, contains('Strongest signal (not the tag position)'));
+    expect(find.textContaining('Saved to /tmp/'), findsOneWidget);
 
     // Close the sheet; tap the strongest signal for its card.
     Navigator.of(tester.element(find.byKey(const ValueKey('signal-map-sheet'))))

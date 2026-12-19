@@ -84,10 +84,31 @@ void main() {
     );
   });
 
+  test('on iOS a picked folder is copied out while access is granted',
+      () async {
+    // Files gives a security-scoped file URL; AppDelegate.swift copies the
+    // logs out between start and stop of access (security-scoped).
+    final picked = Uri.directory('/private/var/mobile/Library/Mobile Documents/'
+        'com~apple~CloudDocs/HERELINK_LOGS');
+    final copy = Directory('${tmp.path}/tmp/picked/cd34/HERELINK_LOGS')
+      ..createSync(recursive: true);
+    messenger.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return copy.path;
+    });
+    final s = DeviceLogSources(pick: () async => picked, android: false, ios: true);
+    final got = await s.pickFolder();
+    expect(got!.path, copy.path);
+    expect(calls.single.method, 'copyLogs');
+    expect(calls.single.arguments, {'uri': '$picked'});
+    await s.donePicking(got);
+    expect(Directory('${tmp.path}/tmp/picked/cd34').existsSync(), isFalse);
+  });
+
   test('on the Mac a picked folder is read where it is, and kept', () async {
     final d = makeSession(tmp, 'HERELINK_LOGS');
     final s = DeviceLogSources(pick: () async => Uri.directory(d.path),
-        android: false);
+        android: false, ios: false);
     final got = await s.pickFolder();
     expect(got!.path.replaceAll(RegExp(r'/$'), ''), d.path);
     await s.donePicking(got);
