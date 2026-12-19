@@ -130,6 +130,7 @@ void main() {
         KmlLine('Bearing 1', [(35.18, -111.653), (35.19, -111.643)]),
       ],
       estimate: (35.1799, -111.6512),
+      slopeBearing: true,
     ));
     final tmp = Directory.systemTemp.createTempSync('uavrt_kmz_');
     addTearDown(() => tmp.deleteSync(recursive: true));
@@ -145,5 +146,6 @@ void main() {
     ]);
     expect(r.exitCode, 0, reason: '${r.stderr}');
     expect(r.stdout as String, contains("'doc.kml', 'files/dot.png', 'files/surface.png'"));
+    expect(String.fromCharCodes(kmz), contains('Surface-slope bearing (experimental)'));
   });
 }

@@ -86,6 +86,8 @@ void main() {
       final eb = e['bearing']! as Map<String, Object?>;
       expect(map.bearing.deg, closeTo(_n(eb['deg']), 1e-6));
       expect(map.bearing.confidence, closeTo(_n(eb['confidence']), 1e-9));
+      expect(map.anchor!.$1, closeTo(_n(eb['anchor_lat']), 1e-9));
+      expect(map.anchor!.$2, closeTo(_n(eb['anchor_lon']), 1e-9));
 
       final ep = (e['peaks']! as List).cast<Map<String, Object?>>();
       expect(map.peaks.length, ep.length);

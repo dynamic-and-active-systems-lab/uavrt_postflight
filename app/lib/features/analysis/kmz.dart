@@ -157,6 +157,7 @@ class KmzContent {
     this.bearings = const [],
     this.estimate,
     this.estimateName = 'Position estimate',
+    this.slopeBearing,
   });
 
   final String name, description, valueName;
@@ -179,6 +180,9 @@ class KmzContent {
   final List<KmlLine> bearings;
   final (double lat, double lon)? estimate;
   final String estimateName;
+
+  /// The surface-slope bearing (experimental), when it is on the map.
+  final KmlLine? slopeBearing;
 }
 
 /// The KML text and the files that go beside it in the archive.
@@ -221,6 +225,10 @@ class KmzContent {
   }
   if (k.bearings.isNotEmpty) {
     b.write('<Style id="bearing"><LineStyle><color>FF1673F9</color>'
+        '<width>3</width></LineStyle></Style>\n');
+  }
+  if (k.slopeBearing != null) {
+    b.write('<Style id="slope"><LineStyle><color>FFA6B814</color>'
         '<width>3</width></LineStyle></Style>\n');
   }
   if (k.estimate != null) {
@@ -344,6 +352,16 @@ class KmzContent {
           '<coordinates>$coords</coordinates></LineString></Placemark>\n');
     }
     b.write('</Folder>\n');
+  }
+  if (k.slopeBearing != null) {
+    final l = k.slopeBearing!;
+    final coords = l.points.map((p) => '${_f(p.$2, 8)},${_f(p.$1, 8)},0').join(' ');
+    b.write('<Folder><name>${_escape(l.name)}</name>\n'
+        '<Placemark><name>${_escape(l.name)}</name>'
+        '${l.description.isEmpty ? '' : '<description>${_escape(l.description)}</description>'}'
+        '<styleUrl>#slope</styleUrl><LineString><tessellate>1</tessellate>'
+        '<altitudeMode>clampToGround</altitudeMode>'
+        '<coordinates>$coords</coordinates></LineString></Placemark>\n</Folder>\n');
   }
   if (k.estimate != null) {
     final e = k.estimate!;

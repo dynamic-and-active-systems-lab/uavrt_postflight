@@ -11,7 +11,9 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../logs/bearing_layers.dart' show InfoCard;
+import '../../localization/coordinate_projection.dart' show GeoPoint;
 import '../logs/flight_layers.dart';
+import '../map/services/geo_math.dart' show destinationPoint;
 import '../map/widgets/map_glass.dart';
 import 'png.dart';
 import 'surface.dart';
@@ -153,6 +155,83 @@ List<Widget> peakLayers(SignalMap m, {required VoidCallback onTap}) {
     ),
   ];
 }
+
+/// The surface-slope bearing's colour: teal, apart from the on-board
+/// bearings' orange.
+const slopeColor = Color(0xFF14B8A6);
+
+/// The surface-slope bearing's ray: from the middle of the selection along
+/// the signal map's uphill direction (analysis.estimate_bearing), 2 km.
+List<(double, double)>? slopeRay(SignalMap m, {double meters = 2000}) {
+  final a = m.anchor;
+  if (a == null || !m.bearing.deg.isFinite) return null;
+  final end = destinationPoint(GeoPoint(a.$1, a.$2), m.bearing.deg, meters);
+  return [a, (end.latitude, end.longitude)];
+}
+
+String slopeDescription(SignalMap m) =>
+    '${m.bearing.deg.toStringAsFixed(1)}° true, confidence '
+    '${m.bearing.confidence.toStringAsFixed(2)}, spread '
+    '±${m.bearing.spreadDeg.round()}°. Experimental: the signal map\'s uphill '
+    'direction, which steep terrain near the drone can mislead.';
+
+/// The ray, dashed, with a tap target at its start.
+List<Widget> slopeLayers(SignalMap m, {required VoidCallback onTap}) {
+  final ray = slopeRay(m);
+  if (ray == null) return const [];
+  final pts = [for (final p in ray) LatLng(p.$1, p.$2)];
+  return [
+    IgnorePointer(
+      child: PolylineLayer(
+        key: const ValueKey('surface-slope-ray'),
+        polylines: [
+          Polyline(
+            points: pts,
+            color: slopeColor,
+            strokeWidth: 3,
+            pattern: StrokePattern.dashed(segments: const [14, 8]),
+            borderColor: Colors.black.withValues(alpha: 0.4),
+            borderStrokeWidth: 1,
+          ),
+        ],
+      ),
+    ),
+    MarkerLayer(
+      key: const ValueKey('surface-slope-origin'),
+      markers: [
+        Marker(
+          point: pts.first,
+          width: 22,
+          height: 22,
+          child: GestureDetector(
+            onTap: onTap,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: slopeColor,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 2),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  ];
+}
+
+InfoCard slopeCard(SignalMap m, int tag, {required VoidCallback onClose}) => InfoCard(
+      key: const ValueKey('slope-card'),
+      title: 'Surface-slope bearing (experimental) · tag $tag',
+      lines: [
+        '${m.bearing.deg.toStringAsFixed(1)}° true from the middle of the selection',
+        'Confidence ${m.bearing.confidence.toStringAsFixed(2)} · '
+            'spread ±${m.bearing.spreadDeg.round()}°',
+      ],
+      note: 'From the slope of the signal map. Experimental: wrong where steep '
+          'terrain near the drone shapes the signal. Not an on-board bearing.',
+      copyText: '${m.bearing.deg.toStringAsFixed(1)} deg true',
+      onClose: onClose,
+    );
 
 const _compass = [
   'N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE',

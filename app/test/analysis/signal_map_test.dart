@@ -202,5 +202,25 @@ void main() {
     expect(find.byKey(const ValueKey('signal-surface')), findsOneWidget);
     // The strongest signal stays where the signal strength put it.
     expect(find.byKey(const ValueKey('strongest-signal')), findsOneWidget);
+
+    // The surface-slope bearing: off until switched on in Layers.
+    expect(find.byKey(const ValueKey('surface-slope-ray')), findsNothing);
+    await tester.tap(find.byTooltip('Layers'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('layer-slope')));
+    await tester.tap(find.byKey(const ValueKey('layer-slope')));
+    await tester.pump();
+    Navigator.of(tester.element(find.byKey(const ValueKey('layers-sheet')))).pop();
+    await tester.pumpAndSettle();
+    await settle();
+    await tester.pump();
+    expect(find.byKey(const ValueKey('surface-slope-ray')), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('surface-slope-origin')),
+        matching: find.byType(GestureDetector)), warnIfMissed: false);
+    await tester.pump();
+    expect(find.textContaining('Surface-slope bearing (experimental) · tag 42'),
+        findsOneWidget);
+    expect(find.textContaining('Not an on-board bearing'), findsOneWidget);
   });
 }

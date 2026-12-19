@@ -172,6 +172,21 @@ void main() {
     await _picture(tester, 'color_by_time');
     await colorBy('snr');
 
+    // The surface-slope bearing, switched on in Layers, and its card.
+    await tester.tap(find.byTooltip('Layers'));
+    await _wait(tester, const Duration(seconds: 1));
+    await tester.ensureVisible(find.byKey(const ValueKey('layer-slope')));
+    await tester.tap(find.byKey(const ValueKey('layer-slope')));
+    await tester.pump();
+    Navigator.of(tester.element(find.byKey(const ValueKey('layers-sheet')))).pop();
+    await _wait(tester, const Duration(seconds: 3));
+    await tester.tap(find.descendant(
+        of: find.byKey(const ValueKey('surface-slope-origin')),
+        matching: find.byType(GestureDetector)), warnIfMissed: false);
+    await _wait(tester, const Duration(seconds: 1));
+    await _picture(tester, 'slope_bearing');
+    await tester.tap(find.byTooltip('Close'));
+
     // The Google Earth export, to the app's temporary folder.
     KmzSaver.instance = _TmpKmz();
     await sheet();

@@ -94,6 +94,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
   SignalMap? _signal;
   Uint8List? _surfacePng;
   bool _strongestCard = false;
+  bool _slopeCard = false;
   int _signalRun = 0;
 
   /// The colors the pulses and the legend use: the signal map's range when
@@ -109,6 +110,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     _selected = null;
     _selectedBearing = null;
     _strongestCard = false;
+    _slopeCard = false;
   }
 
   /// Recomputes the signal map for the open flight, off the UI thread; a
@@ -116,7 +118,8 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
   Future<void> _updateSignal({bool floorOnly = false}) async {
     final run = ++_signalRun;
     final f = _flight;
-    if (f == null || !_signalSetting.show) {
+    // The map is computed for the surface or for the surface-slope bearing.
+    if (f == null || (!_signalSetting.show && !_layers.surfaceSlope)) {
       setState(() {
         _signal = null;
         _surfacePng = null;
@@ -131,7 +134,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     }
     final floorDb = _signalSetting.floorDb;
     final done = m;
-    final png = done.displayGrid == null
+    final png = done.displayGrid == null || !_signalSetting.show
         ? null
         : await surfacePngOffThread(done, floorDb);
     if (!mounted || run != _signalRun) return;
@@ -198,6 +201,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
         track: f.showPath ? [for (final q in f.track) (q.latitude, q.longitude)] : const [],
         bearings: bearings,
         estimate: p == null ? null : (p.latitude, p.longitude),
+        slopeBearing: _layers.surfaceSlope,
       );
       final bytes = await buildKmzOffThread(content);
       return await KmzSaver.instance.save(bytes, '${name}_tag${f.tag}.kmz');
@@ -407,6 +411,9 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                       (x) => layers = layers.copyWith(intersections: x)),
                   sw('layer-roses', 'Pulse roses', layers.roses,
                       (x) => layers = layers.copyWith(roses: x)),
+                  sw('layer-slope', 'Surface-slope bearing (experimental)',
+                      layers.surfaceSlope,
+                      (x) => layers = layers.copyWith(surfaceSlope: x)),
                   const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
@@ -429,7 +436,8 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
       ),
     );
     if (!mounted) return;
-    final recolor = colorBy != f.colorBy && identical(_flight, f);
+    final recolor = (colorBy != f.colorBy || layers.surfaceSlope != _layers.surfaceSlope) &&
+        identical(_flight, f);
     setState(() {
       _layers = layers;
       if (recolor) _flight = f.copyWith(colorBy: colorBy);
@@ -540,7 +548,14 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                       w.key == const ValueKey('bearing-origins')
                           ? w
                           : IgnorePointer(child: w),
-                  if (_flight != null && _signal != null)
+                  if (_flight != null && _signal != null && _layers.surfaceSlope)
+                    ...slopeLayers(_signal!,
+                        onTap: () => setState(() {
+                              _clearCards();
+                              _estimate = null;
+                              _slopeCard = true;
+                            })),
+                  if (_flight != null && _signal != null && _signalSetting.show)
                     ...peakLayers(_signal!,
                         onTap: () => setState(() {
                               _clearCards();
@@ -647,6 +662,17 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (_slopeCard && _signal != null && _layers.surfaceSlope) ...[
+                    Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: slopeCard(_signal!, _flight!.tag,
+                            onClose: () => setState(() => _slopeCard = false)),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   if (_strongestCard && _signal?.strongest != null) ...[
                     Align(
                       alignment: Alignment.bottomLeft,

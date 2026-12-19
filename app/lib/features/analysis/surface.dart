@@ -647,7 +647,12 @@ class SignalMap {
     required this.medianDb,
     this.property = PulseProperty.snr,
     this.propertyGrid,
+    this.anchor,
   });
+
+  /// Where the surface-slope bearing is drawn from: the middle of the
+  /// selection (the mean of its positions), as fieldreview.py anchors it.
+  final (double lat, double lon)? anchor;
 
   /// What the map is colored by. The strongest signal, the lobes, the
   /// floor and the bearing always come from the signal strength [grid].
@@ -734,6 +739,15 @@ SignalMap buildSignalMap(List<PulseRecord> records, PulseSelection sel,
   final rule = gridSpacing(xe, yn);
   final res = gridRes ?? rule.res;
   final grid = selected.isEmpty ? null : buildGrid(xe, yn, prop, res);
+  (double, double)? anchor;
+  if (selected.isNotEmpty) {
+    var sx = 0.0, sy = 0.0;
+    for (var k = 0; k < xe.length; k++) {
+      sx += xe[k];
+      sy += yn[k];
+    }
+    anchor = (frame.lat(sy / yn.length), frame.lon(sx / xe.length));
+  }
   Grid? propertyGrid;
   if (property != PulseProperty.snr && selected.isNotEmpty) {
     final t0 = records.first.startTimeSeconds;
@@ -751,6 +765,7 @@ SignalMap buildSignalMap(List<PulseRecord> records, PulseSelection sel,
       medianDb: double.nan,
       property: property,
       propertyGrid: propertyGrid,
+      anchor: anchor,
     );
   }
   return SignalMap(
@@ -766,5 +781,6 @@ SignalMap buildSignalMap(List<PulseRecord> records, PulseSelection sel,
     ]),
     property: property,
     propertyGrid: propertyGrid,
+    anchor: anchor,
   );
 }

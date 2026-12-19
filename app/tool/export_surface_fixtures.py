@@ -189,7 +189,8 @@ def answer(table, kw):
         "home": r["home"],
         "smooth": r["smooth"],
         "grid": None,
-        "bearing": {k: _num(r["bearing"].get(k)) for k in ("deg", "confidence", "spread_deg")},
+        "bearing": {k: _num(r["bearing"].get(k))
+                    for k in ("deg", "confidence", "spread_deg", "anchor_lat", "anchor_lon")},
         "peaks": [],
         "quality": {k: (_num(v) if k != "weak" else v) for k, v in r["quality"].items()},
         "floors": {},

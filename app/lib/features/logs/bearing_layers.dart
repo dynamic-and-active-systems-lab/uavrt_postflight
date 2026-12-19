@@ -48,6 +48,7 @@ class BearingLayersSetting {
     this.wedges = true,
     this.intersections = true,
     this.roses = true,
+    this.surfaceSlope = false,
   });
 
   final bool bearings;
@@ -55,17 +56,22 @@ class BearingLayersSetting {
   final bool intersections;
   final bool roses;
 
+  /// The surface-slope bearing (experimental): off until asked for.
+  final bool surfaceSlope;
+
   BearingLayersSetting copyWith({
     bool? bearings,
     bool? wedges,
     bool? intersections,
     bool? roses,
+    bool? surfaceSlope,
   }) =>
       BearingLayersSetting(
         bearings: bearings ?? this.bearings,
         wedges: wedges ?? this.wedges,
         intersections: intersections ?? this.intersections,
         roses: roses ?? this.roses,
+        surfaceSlope: surfaceSlope ?? this.surfaceSlope,
       );
 }
 

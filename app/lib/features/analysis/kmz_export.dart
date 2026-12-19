@@ -4,6 +4,7 @@
 // path, the on-board bearings and the position estimate.
 import '../logs/pulse_log_reader.dart';
 import 'kmz.dart';
+import 'signal_map_layers.dart' show slopeDescription, slopeRay;
 import 'surface.dart';
 
 KmzContent signalMapKmzContent({
@@ -15,6 +16,7 @@ KmzContent signalMapKmzContent({
   List<(double, double)> track = const [],
   List<KmlLine> bearings = const [],
   (double, double)? estimate,
+  bool slopeBearing = false,
 }) {
   // Colored by another property, the map and the pulses carry it, as the
   // Python plotter exports its Property (time in seconds since the log's
@@ -63,5 +65,9 @@ KmzContent signalMapKmzContent({
     track: track,
     bearings: bearings,
     estimate: estimate,
+    slopeBearing: !slopeBearing || slopeRay(map) == null
+        ? null
+        : KmlLine('Surface-slope bearing (experimental)', slopeRay(map)!,
+            description: slopeDescription(map)),
   );
 }
