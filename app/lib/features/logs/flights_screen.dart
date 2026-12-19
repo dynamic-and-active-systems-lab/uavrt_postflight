@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -72,8 +73,9 @@ enum FlightSort {
   /// last in either time order.
   List<(FlightFolder, List<PulseLogSummary>)> apply(
       List<(FlightFolder, List<PulseLogSummary>)> flights) {
-    int pulseCount((FlightFolder, List<PulseLogSummary>) f) => f.$2.fold(
-        0, (a, l) => a + (l.read?.records.length ?? 0));
+    int pulseCount((FlightFolder, List<PulseLogSummary>) f) => f.$2
+        .where((l) => l.name.startsWith('Pulse-'))
+        .fold(0, (a, l) => a + (l.read?.records.length ?? 0));
     int byTime(FlightFolder a, FlightFolder b, int sign) {
       final ta = a.folderTime, tb = b.folderTime;
       if (ta != null && tb != null) return sign * ta.compareTo(tb);
@@ -118,6 +120,7 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
     FlightSort.load().then((s) {
       if (mounted) setState(() => _sort = s);
     });
+    _loadExpanded();
     _load();
     _refresh();
     _startPolling();
@@ -169,9 +172,40 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
     final folders = await _library.list();
     final out = [
       for (final f in folders)
-        (f, [for (final log in f.pulseLogs) PulseLogSummary.of(log)]),
+        (f, [
+          for (final log in f.pulseLogs) PulseLogSummary.of(log),
+          for (final log in f.rotationLogs) PulseLogSummary.of(log),
+        ]),
     ];
     if (mounted) setState(() => _flights = out);
+  }
+
+  /// Which folders are open, as the person left them; with no choice
+  /// made, the newest folder is open and the rest closed.
+  Map<String, bool> _expanded = {};
+  static const _expandedKey = 'flights_expanded';
+
+  Future<void> _loadExpanded() async {
+    try {
+      final v = (await SharedPreferences.getInstance()).getString(_expandedKey);
+      if (v == null) return;
+      final m = (jsonDecode(v) as Map).map((k, v) => MapEntry('$k', v == true));
+      if (mounted) setState(() => _expanded = m);
+    } catch (_) {}
+  }
+
+  bool _isExpanded(FlightFolder f, List<(FlightFolder, List<PulseLogSummary>)> all) {
+    final chosen = _expanded[f.name];
+    if (chosen != null) return chosen;
+    final newest = FlightSort.newest.apply(all);
+    return newest.isNotEmpty && newest.first.$1.name == f.name;
+  }
+
+  void _toggle(FlightFolder f, List<(FlightFolder, List<PulseLogSummary>)> all) {
+    setState(() => _expanded = {..._expanded, f.name: !_isExpanded(f, all)});
+    SharedPreferences.getInstance()
+        .then((p) => p.setString(_expandedKey, jsonEncode(_expanded)))
+        .catchError((_) => true);
   }
 
   Future<void> _setLogFolder() async {
@@ -208,7 +242,7 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
     for (final (folder, logs) in all) {
       final ok = [
         for (final l in logs)
-          if (l.read != null && l.read!.records.isNotEmpty) l,
+          if (l.name.startsWith('Pulse-') && l.read != null && l.read!.records.isNotEmpty) l,
       ];
       if (ok.isNotEmpty) return OpenedFlight(folder: folder, log: ok.last);
     }
@@ -380,13 +414,11 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
                   _FolderHeader(
                     folder: folder,
                     isNew: _sync.fresh.contains(folder.name),
+                    expanded: _isExpanded(folder, flights),
+                    onToggle: () => _toggle(folder, flights),
                     onDelete: _busy ? null : () => _delete(folder),
                   ),
-                  if (logs.isEmpty)
-                    const ListTile(
-                      dense: true,
-                      title: Text('Rotation logs only; no pulse log.'),
-                    ),
+                  if (_isExpanded(folder, flights))
                   for (final log in logs)
                     _LogRow(
                       log: log,
@@ -437,7 +469,8 @@ class _LogFolderTile extends StatelessWidget {
       leading: Icon(sync.problem == null ? Icons.folder_special_outlined : Icons.error_outline),
       title: Text(r == null ? 'No log folder set' : 'Log folder: ${r.label}'),
       subtitle: Text(
-        r == null
+        (sync.rootPath == null ? '' : '${sync.rootPath}\n') +
+        (r == null
             ? 'Set TagTracker\'s log folder once; new flights then come in by '
                 'themselves when the app opens and while this list is open.'
             : sync.problem ??
@@ -446,7 +479,7 @@ class _LogFolderTile extends StatelessWidget {
                     : t == null
                         ? 'New flights come in by themselves.'
                         : 'Checked ${formatClock(t)}; checks every '
-                            '${FlightsScreen.pollEvery.inSeconds} s while open.'),
+                            '${FlightsScreen.pollEvery.inSeconds} s while open.')),
         style: sync.problem == null ? muted : TextStyle(color: Theme.of(context).colorScheme.error),
       ),
       trailing: Wrap(
@@ -471,21 +504,41 @@ class _LogFolderTile extends StatelessWidget {
 }
 
 class _FolderHeader extends StatelessWidget {
-  const _FolderHeader({required this.folder, required this.onDelete, this.isNew = false});
+  const _FolderHeader({
+    required this.folder,
+    required this.onDelete,
+    required this.expanded,
+    required this.onToggle,
+    this.isNew = false,
+  });
 
   final FlightFolder folder;
   final VoidCallback? onDelete;
+  final bool expanded;
+  final VoidCallback onToggle;
   final bool isNew;
 
   @override
   Widget build(BuildContext context) {
     final t = folder.folderTime;
+    final pulses = folder.pulseLogs.length;
     final rotations = folder.rotationLogs.length;
+    // The folder's own name first, as on disk; its time and contents after.
     return ListTile(
       key: ValueKey('flights-folder-${folder.name}'),
-      leading: const Icon(Icons.folder_outlined),
+      onTap: onToggle,
+      leading: IconButton(
+        key: ValueKey('flights-caret-${folder.name}'),
+        tooltip: expanded ? 'Collapse' : 'Expand',
+        icon: Icon(expanded ? Icons.expand_more : Icons.chevron_right),
+        onPressed: onToggle,
+      ),
       title: Row(children: [
-        Flexible(child: Text(t == null ? folder.name : formatLocal(t))),
+        Flexible(
+          child: Text(folder.name,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+              overflow: TextOverflow.ellipsis),
+        ),
         if (isNew) ...[
           const SizedBox(width: 8),
           Container(
@@ -504,8 +557,8 @@ class _FolderHeader extends StatelessWidget {
         ],
       ]),
       subtitle: Text([
-        if (t != null) folder.name,
-        '${folder.pulseLogs.length} pulse log${folder.pulseLogs.length == 1 ? '' : 's'}'
+        if (t != null) formatLocal(t),
+        '$pulses pulse log${pulses == 1 ? '' : 's'}'
             '${rotations == 0 ? '' : ', $rotations rotation log${rotations == 1 ? '' : 's'}'}',
       ].join(' · ')),
       trailing: IconButton(
@@ -536,14 +589,19 @@ class _LogRow extends StatelessWidget {
       final tags = log.perTag;
       final all = read.records.length;
       final confirmed = read.records.where((r) => r.confirmed).length;
-      lines.add(Text('Tag${tags.length == 1 ? '' : 's'} '
-          '${tags.keys.join(', ')} · $all pulses, $confirmed confirmed'));
+      lines.add(Text([
+        if (time != null) formatClock(time),
+        'Tag${tags.length == 1 ? '' : 's'} ${tags.keys.join(', ')}',
+        '$all pulses, $confirmed confirmed',
+      ].join(' · ')));
       if (read.note != null) lines.add(Text(read.note!, style: muted));
     }
     return ListTile(
       key: ValueKey('flights-log-${log.name}'),
+      leading: const Icon(Icons.description_outlined, size: 20),
       contentPadding: const EdgeInsets.only(left: 56, right: 16),
-      title: Text(time == null ? log.name : 'Pulse log ${formatClock(time)}'),
+      // The file's own name, as on disk; its time and contents below.
+      title: Text(log.name, style: const TextStyle(fontSize: 14)),
       subtitle: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,

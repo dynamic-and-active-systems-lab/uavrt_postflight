@@ -71,6 +71,24 @@ void main() {
       expect(FlightLibrary.findLogFolders(Directory('${tmp.path}/TagTracker')),
           isEmpty);
     });
+
+    test('a log folder with loose logs of its own still finds its sessions',
+        () {
+      // Michael's TagTracker Daily/Logs, 2026-12-19: older Pulse- files sit
+      // loose beside the TagTracker-Session folders, and the sessions were
+      // never found because the folder itself "held logs".
+      final logs = Directory('${tmp.path}/TagTracker Daily/Logs')..createSync(recursive: true);
+      File('$fixtures/position_x_21.csv')
+          .copySync('${logs.path}/Pulse-2026-11-24-14-18-31-987.csv');
+      makeSession(logs, 'TagTracker-Session-2026-12-18-21-35-28-615');
+      makeSession(logs, 'TagTracker-Session-2026-12-18-20-49-31-251');
+      final found = FlightLibrary.findLogFolders(logs).map((d) => d.path).toList();
+      expect(found, [
+        logs.path,
+        '${logs.path}/TagTracker-Session-2026-12-18-20-49-31-251',
+        '${logs.path}/TagTracker-Session-2026-12-18-21-35-28-615',
+      ]);
+    });
   });
 
   group('copying into the app', () {
@@ -183,10 +201,21 @@ void main() {
         await tester.pump();
       }
     });
-    expect(find.text('2025-11-21 11:08'), findsOneWidget);
-    expect(find.text('Pulse log 11:08:41'), findsOneWidget);
+    // Folders and files by their names on disk; the time after.
+    expect(find.text('TagTracker-Session-2025-11-21-11-08-41-149'), findsOneWidget);
+    expect(find.textContaining('2025-11-21 11:08 · 1 pulse log'), findsOneWidget);
+    expect(find.text('Pulse-2025-11-21-11-08-41-149.csv'), findsOneWidget);
+    expect(find.text('Rotation-1.csv'), findsOneWidget);
     expect(find.textContaining('29 pulses'), findsOneWidget);
-    await tester.tap(find.text('Pulse log 11:08:41'));
+    // The folder's caret closes it, and the choice is kept.
+    await tester.tap(find.byKey(const ValueKey(
+        'flights-caret-TagTracker-Session-2025-11-21-11-08-41-149')));
+    await tester.pump();
+    expect(find.text('Pulse-2025-11-21-11-08-41-149.csv'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey(
+        'flights-caret-TagTracker-Session-2025-11-21-11-08-41-149')));
+    await tester.pump();
+    await tester.tap(find.text('Pulse-2025-11-21-11-08-41-149.csv'));
     await tester.pumpAndSettle();
     expect(got, isNotNull);
     expect(got!.read.records.length, 29);

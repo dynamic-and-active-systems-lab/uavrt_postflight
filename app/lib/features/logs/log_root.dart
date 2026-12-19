@@ -177,6 +177,10 @@ class LogRootSync extends ChangeNotifier {
   LogRootAccess get access => accessOverride ?? LogRootAccess.instance;
 
   LogRoot? root;
+
+  /// Where the log folder is on disk, once opened (macOS, iOS and a plain
+  /// path); null for an Android document tree, which has no path.
+  String? rootPath;
   bool loaded = false;
   bool syncing = false;
   String? problem;
@@ -216,6 +220,7 @@ class LogRootSync extends ChangeNotifier {
     notifyListeners();
     try {
       final dir = await access.open(r);
+      rootPath = r.kind == 'tree' ? null : dir.path;
       final into = await library.root();
       // Off the UI thread: a session's telemetry log can be tens of MB.
       final res = inline

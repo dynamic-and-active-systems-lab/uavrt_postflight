@@ -43,7 +43,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('flights-open-folder')));
     await settle();
-    await tester.tap(find.text('Pulse log 21:42:35'));
+    await tester.tap(find.text('Pulse-2026-12-18-21-42-35-083.csv'));
     await tester.pumpAndSettle();
     await settle();
 

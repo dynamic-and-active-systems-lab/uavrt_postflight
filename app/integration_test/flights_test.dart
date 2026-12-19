@@ -72,6 +72,12 @@ void main() {
     final picked = Directory('${Platform.environment['HOME']}/tmp/picked');
     expect(picked.existsSync(), isTrue, reason: 'stage logs in ${picked.path}');
     LogSources.instance = _PickedFolder(picked);
+    // The tests run inside the real app's container: keep their flights
+    // apart from the person's, and put the person's log folder back after.
+    FlightLibrary.defaultBase =
+        Directory('${Platform.environment['HOME']}/tmp/test-flight-library');
+    final savedRoot = await LogRootStore.load();
+    addTearDown(() => LogRootStore.save(savedRoot));
     final library = FlightLibrary();
     for (final f in await library.list()) {
       await library.delete(f);

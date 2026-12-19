@@ -121,7 +121,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('flights-open-folder')));
     await settle();
-    await tester.tap(find.text('Pulse log 11:08:41'));
+    await tester.tap(find.text('Pulse-2025-11-21-11-08-41-149.csv'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('flight-tag-pill')), findsOneWidget);
     expect(find.byKey(const ValueKey('flight-snr-legend')), findsOneWidget);

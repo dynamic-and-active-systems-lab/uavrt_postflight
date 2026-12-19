@@ -73,6 +73,12 @@ void main() {
     final logs = Directory('$home/tmp/log-root-test/Logs');
     if (logs.existsSync()) logs.deleteSync(recursive: true);
     _session(logs, '2026-12-19-09-00-00-000');
+    // The tests run inside the real app's container: keep their flights
+    // apart from the person's, and put the person's log folder back after.
+    FlightLibrary.defaultBase =
+        Directory('${Platform.environment['HOME']}/tmp/test-flight-library');
+    final savedRoot = await LogRootStore.load();
+    addTearDown(() => LogRootStore.save(savedRoot));
     final library = FlightLibrary();
     for (final f in await library.list()) {
       await library.delete(f);

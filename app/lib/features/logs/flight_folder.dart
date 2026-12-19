@@ -154,8 +154,13 @@ class FlightLibrary {
   static const _copied = ['.csv', '.json', '.tlog'];
   static const sourceFile = '.source.json';
 
+  /// Where every FlightLibrary keeps its flights unless given its own
+  /// [baseDirectory]: set by the on-Mac tests, which run inside the real
+  /// app's container, so they never touch the person's copied flights.
+  static Directory? defaultBase;
+
   Future<Directory> root() async {
-    final base = baseDirectory ?? await getApplicationSupportDirectory();
+    final base = baseDirectory ?? defaultBase ?? await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/flights');
     dir.createSync(recursive: true);
     return dir;
@@ -177,17 +182,18 @@ class FlightLibrary {
     return folders;
   }
 
-  /// The folders of logs in or under [picked]: [picked] itself when it holds
-  /// logs, otherwise each folder directly inside it that does (so picking
-  /// `TagTracker/Logs` finds every session in it).
+  /// The folders of logs in or under [picked]: [picked] itself when it
+  /// holds logs of its own, and each folder directly inside it that does (so
+  /// picking `TagTracker/Logs` finds every session in it). Until 2026-12-19 a
+  /// folder holding loose logs was taken alone, and the session folders
+  /// beside those logs were never found.
   static List<Directory> findLogFolders(Directory picked) {
-    if (FlightFolder.holdsLogs(picked)) return [picked];
     if (!picked.existsSync()) return const [];
     final inside = [
       for (final d in picked.listSync().whereType<Directory>())
         if (FlightFolder.holdsLogs(d)) d,
     ]..sort((a, b) => a.path.compareTo(b.path));
-    return inside;
+    return [if (FlightFolder.holdsLogs(picked)) picked, ...inside];
   }
 
   /// Copies [source] in. A folder copied before from the same place is

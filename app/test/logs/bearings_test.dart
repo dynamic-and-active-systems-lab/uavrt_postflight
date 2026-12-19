@@ -228,7 +228,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('flights-open-folder')));
     await settle();
-    await tester.tap(find.text('Pulse log 10:00:00'));
+    await tester.tap(find.text('Pulse-2026-12-18-10-00-00-000.csv'));
     await tester.pumpAndSettle();
     await settle();
     expect(find.byKey(const ValueKey('bearing-rays')), findsOneWidget);

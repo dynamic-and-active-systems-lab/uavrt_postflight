@@ -86,6 +86,12 @@ void main() {
     final picked = Directory('${Platform.environment['HOME']}/tmp/picked-signal');
     expect(picked.existsSync(), isTrue, reason: 'stage logs in ${picked.path}');
     LogSources.instance = _PickedFolder(picked);
+    // The tests run inside the real app's container: keep their flights
+    // apart from the person's, and put the person's log folder back after.
+    FlightLibrary.defaultBase =
+        Directory('${Platform.environment['HOME']}/tmp/test-flight-library');
+    final savedRoot = await LogRootStore.load();
+    addTearDown(() => LogRootStore.save(savedRoot));
     final library = FlightLibrary();
     for (final f in await library.list()) {
       await library.delete(f);
@@ -102,12 +108,22 @@ void main() {
       ),
     ));
     await _wait(tester, const Duration(seconds: 2));
-    Future<void> open(String log) async {
+    Future<void> open(String log, String folder) async {
       await tester.tap(find.byTooltip('Flights'));
       await _wait(tester, const Duration(seconds: 1));
       if (find.text(log).evaluate().isEmpty) {
         await tester.tap(find.byKey(const ValueKey('flights-open-folder')));
         await _wait(tester, const Duration(seconds: 4));
+      }
+      // Folders other than the newest start closed: open this one.
+      if (find.text(log).evaluate().isEmpty) {
+        final caret = find.byKey(ValueKey('flights-caret-$folder'));
+        await tester.scrollUntilVisible(caret, 200,
+            scrollable: find.descendant(
+                of: find.byKey(const ValueKey('flights-list')),
+                matching: find.byType(Scrollable)));
+        await tester.tap(caret);
+        await tester.pump();
       }
       await tester.scrollUntilVisible(find.text(log), 200,
           scrollable: find.descendant(
@@ -131,7 +147,7 @@ void main() {
       await _wait(tester, const Duration(seconds: 1));
     }
 
-    await open('Pulse log 10:00:00');
+    await open('Pulse-2026-12-19-10-00-00-000.csv', 'TagTracker-Session-2026-12-19-10-00-00-000');
     await sheet();
     await tester.tap(find.byKey(const ValueKey('signal-map-show')));
     await _wait(tester, const Duration(seconds: 2));
@@ -158,7 +174,7 @@ void main() {
     await closeSheet();
     await _picture(tester, 'signal_cruise');
 
-    await open('Pulse log 11:00:00');
+    await open('Pulse-2026-12-19-11-00-00-000.csv', 'TagTracker-Session-2026-12-19-11-00-00-000');
     await _wait(tester, const Duration(seconds: 2));
     await tester.tap(find.byKey(const ValueKey('strongest-signal')),
         warnIfMissed: false);
@@ -211,7 +227,7 @@ void main() {
     await closeSheet();
 
     // The simulated session: tap its second rotation's pulse rose.
-    await open('Pulse log 21:42:35');
+    await open('Pulse-2026-12-18-21-42-35-083.csv', 'TagTracker-Session-2026-12-18-21-35-28-615');
     await _wait(tester, const Duration(seconds: 2));
     final camera = MapCamera.of(
         tester.element(find.byKey(const ValueKey('pulse-roses'))));
