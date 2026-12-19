@@ -11,7 +11,7 @@ import '../../analysis/kmz_save.dart';
 import '../../analysis/signal_map_layers.dart';
 import '../../../localization/coordinate_projection.dart' show GeoPoint;
 import '../services/geo_math.dart' show destinationPoint;
-import '../../analysis/surface.dart' show PulseProperty, SignalMap;
+import '../../analysis/surface.dart' show LocalFrame, PulseProperty, SignalMap;
 import '../../logs/bearing_layers.dart';
 import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
@@ -32,6 +32,7 @@ import '../widgets/base_map_layers.dart';
 import '../widgets/map_furniture.dart';
 import '../widgets/map_glass.dart';
 import '../widgets/map_ink.dart';
+import '../widgets/metre_grid.dart';
 import '../widgets/point_card.dart';
 import '../widgets/selected_point_pin.dart';
 
@@ -168,6 +169,9 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
       if (done.strongest == null) _strongestCard = false;
     });
   }
+
+  /// The local x, y metres view: no basemap, a metre grid from takeoff.
+  bool _metres = false;
 
   /// Whether the Signal map panel is docked at the bottom of the map.
   bool _panelOpen = false;
@@ -627,7 +631,13 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                   }),
                 ),
                 children: [
-                  BasemapLayers(category: _category),
+                  if (_metres && _flight != null)
+                    MetreGridLayer(
+                      frame: LocalFrame(_flight!.flight.read.pythonRecords.first.lat,
+                          _flight!.flight.read.pythonRecords.first.lon),
+                    )
+                  else
+                    BasemapLayers(category: _category),
                   if (_flight != null && _signal?.displayGrid != null && _surfacePng != null)
                     ...surfaceLayers(_signal!, _surfacePng!),
                   // Drawing-only layers ignore pointers: flutter_map's polygon
@@ -750,6 +760,14 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                       FlightPathLabel(view: _flight!),
                       const SizedBox(height: 8),
                     ],
+                    if (_metres) ...[
+                      const MapGlassPill(
+                        key: ValueKey('metres-label'),
+                        child: Text('x east, y north, metres from takeoff (the first position)',
+                            style: TextStyle(fontSize: NewLook.mapReadoutTextSize)),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                   ],
                   const TilesNotLoadingBand(
                     bannerKey: ValueKey('map-tiles-not-loading'),
@@ -869,6 +887,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                     ),
                   ),
                   const SizedBox(height: 4),
+                  if (!_metres || _flight == null)
                   BasemapCredit(
                     category: _category,
                     center: _center,
@@ -918,6 +937,13 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                       tooltip: 'Layers',
                       icon: const Icon(Icons.layers_outlined),
                       onPressed: _openLayers,
+                    ),
+                    const SizedBox(height: NewLook.mapButtonGap),
+                    MapRoundButton(
+                      key: const ValueKey('map-metres-button'),
+                      tooltip: _metres ? 'Back to the map' : 'Local x, y metres',
+                      icon: Icon(_metres ? Icons.map_outlined : Icons.grid_on),
+                      onPressed: () => setState(() => _metres = !_metres),
                     ),
                     const SizedBox(height: NewLook.mapButtonGap),
                     MapRoundButton(

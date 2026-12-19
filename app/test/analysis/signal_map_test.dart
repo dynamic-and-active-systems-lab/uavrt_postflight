@@ -204,6 +204,17 @@ void main() {
     expect(find.textContaining('Strongest signal · tag 42'), findsOneWidget);
     expect(find.textContaining('not where the tag is'), findsOneWidget);
 
+    // The local x, y metres view: the grid in place of the basemap, the
+    // flight still drawn; and back.
+    await tester.tap(find.byTooltip('Local x, y metres'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('metre-grid')), findsOneWidget);
+    expect(find.byKey(const ValueKey('flight-pulses')), findsOneWidget);
+    expect(find.text('0 m'), findsWidgets);
+    await tester.tap(find.byTooltip('Back to the map'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('metre-grid')), findsNothing);
+
     // Color by altitude, from the Layers sheet: the legend says so, in
     // metres, and the map is the altitude surface.
     await tester.tap(find.byTooltip('Layers'));

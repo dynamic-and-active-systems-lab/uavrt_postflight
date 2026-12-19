@@ -24,6 +24,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uavrt_field_review/core/theme/app_theme.dart';
 import 'package:uavrt_field_review/features/logs/flight_folder.dart';
+import 'package:uavrt_field_review/features/logs/log_root.dart';
 import 'package:uavrt_field_review/features/logs/log_sources.dart';
 import 'package:uavrt_field_review/features/map/screens/field_map_screen.dart';
 
@@ -75,6 +76,9 @@ void main() {
     for (final f in await library.list()) {
       await library.delete(f);
     }
+    // No log folder from another test: only the folder picked here.
+    await LogRootStore.save(null);
+    LogRootSync.instance = LogRootSync();
 
     await tester.pumpWidget(RepaintBoundary(
       key: _shot,

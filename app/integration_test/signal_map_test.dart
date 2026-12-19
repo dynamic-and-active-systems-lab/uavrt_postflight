@@ -27,6 +27,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:uavrt_field_review/core/theme/app_theme.dart';
 import 'package:uavrt_field_review/features/analysis/kmz_save.dart';
 import 'package:uavrt_field_review/features/logs/bearing_layers.dart';
+import 'package:uavrt_field_review/features/logs/log_root.dart';
 import 'package:uavrt_field_review/features/logs/pulse_log_reader.dart';
 import 'package:uavrt_field_review/features/logs/flight_folder.dart';
 import 'package:uavrt_field_review/features/logs/log_sources.dart';
@@ -89,6 +90,9 @@ void main() {
     for (final f in await library.list()) {
       await library.delete(f);
     }
+    // No log folder from another test: only the folders picked here.
+    await LogRootStore.save(null);
+    LogRootSync.instance = LogRootSync();
     await tester.pumpWidget(RepaintBoundary(
       key: _shot,
       child: MaterialApp(
@@ -105,6 +109,10 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('flights-open-folder')));
         await _wait(tester, const Duration(seconds: 4));
       }
+      await tester.scrollUntilVisible(find.text(log), 200,
+          scrollable: find.descendant(
+              of: find.byKey(const ValueKey('flights-list')),
+              matching: find.byType(Scrollable)));
       await tester.tap(find.text(log));
       await _wait(tester, const Duration(seconds: 6));
     }
@@ -167,6 +175,12 @@ void main() {
       Navigator.of(tester.element(find.byKey(const ValueKey('layers-sheet')))).pop();
       await _wait(tester, const Duration(seconds: 3));
     }
+
+    await tester.tap(find.byTooltip('Local x, y metres'));
+    await _wait(tester, const Duration(seconds: 2));
+    await _picture(tester, 'metres_view');
+    await tester.tap(find.byTooltip('Back to the map'));
+    await _wait(tester, const Duration(seconds: 1));
 
     await colorBy('time');
     await _picture(tester, 'color_by_time');
