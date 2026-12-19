@@ -142,25 +142,28 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     });
   }
 
-  Future<void> _openSignalMap() async {
-    final f = _flight;
-    if (f == null) return;
-    await showSignalMapSheet(
-      context,
-      view: f,
-      setting: _signalSetting,
-      onView: (v) {
-        setState(() => _flight = v);
-        _updateSignal();
-      },
-      onSetting: (s) {
-        final floorOnly = s.show == _signalSetting.show;
-        setState(() => _signalSetting = s);
-        _updateSignal(floorOnly: floorOnly);
-      },
-      onExport: _exportKmz,
-    );
-  }
+  /// Whether the Signal map panel is docked at the bottom of the map.
+  bool _panelOpen = false;
+
+  void _openSignalMap() => setState(() => _panelOpen = !_panelOpen);
+
+  Widget _signalPanel() => SignalPanel(
+        view: _flight!,
+        setting: _signalSetting,
+        // The pulses follow a handle as it moves; the signal map is
+        // recomputed when it is let go.
+        onView: (v, {required bool live}) {
+          setState(() => _flight = v);
+          if (!live) _updateSignal();
+        },
+        onSetting: (s) {
+          final floorOnly = s.show == _signalSetting.show;
+          setState(() => _signalSetting = s);
+          _updateSignal(floorOnly: floorOnly);
+        },
+        onExport: _exportKmz,
+        onClose: () => setState(() => _panelOpen = false),
+      );
 
   /// The Google Earth export of what the map shows. Returns where it went.
   Future<String?> _exportKmz() async {
@@ -651,6 +654,16 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                           point: _selected!,
                           onClose: () => setState(() => _selected = null),
                         ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (_panelOpen && _flight != null) ...[
+                    Align(
+                      alignment: Alignment.bottomLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        child: _signalPanel(),
                       ),
                     ),
                     const SizedBox(height: 8),

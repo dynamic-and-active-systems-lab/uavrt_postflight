@@ -110,13 +110,16 @@ void main() {
     }
 
     Future<void> sheet() async {
-      await tester.tap(find.byTooltip('Signal map'));
+      if (find.byKey(const ValueKey('signal-panel')).evaluate().isEmpty) {
+        await tester.tap(find.byTooltip('Signal map'));
+      }
       await _wait(tester, const Duration(seconds: 1));
     }
 
     Future<void> closeSheet() async {
-      Navigator.of(tester.element(find.byKey(const ValueKey('signal-map-sheet'))))
-          .pop();
+      if (find.byKey(const ValueKey('signal-panel')).evaluate().isNotEmpty) {
+        await tester.tap(find.byKey(const ValueKey('signal-panel-close')));
+      }
       await _wait(tester, const Duration(seconds: 1));
     }
 
@@ -124,7 +127,7 @@ void main() {
     await sheet();
     await tester.tap(find.byKey(const ValueKey('signal-map-show')));
     await _wait(tester, const Duration(seconds: 2));
-    await _picture(tester, 'signal_sheet');
+    await _picture(tester, 'signal_panel');
     await closeSheet();
     await _picture(tester, 'signal_map');
     await tester.tap(find.byKey(const ValueKey('strongest-signal')),
@@ -135,7 +138,15 @@ void main() {
     await sheet();
     await tester.tap(find.byKey(const ValueKey('cruise-only')));
     await _wait(tester, const Duration(seconds: 2));
-    await _picture(tester, 'signal_cruise_sheet');
+    await _picture(tester, 'signal_cruise_panel');
+    // The panel at the SIYI's 1920 x 1200 landscape (1280 x 800 points at
+    // its 1.5 density), a phone held upright, and a small Mac window.
+    for (final size in const [Size(1280, 800), Size(390, 844), Size(1000, 760)]) {
+      await tester.binding.setSurfaceSize(size);
+      await _wait(tester, const Duration(seconds: 2));
+      await _picture(tester, 'panel_${size.width.round()}x${size.height.round()}');
+    }
+    await tester.binding.setSurfaceSize(const Size(1000, 760));
     await closeSheet();
     await _picture(tester, 'signal_cruise');
 
@@ -153,7 +164,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const ValueKey('export-kmz')));
     await tester.tap(find.byKey(const ValueKey('export-kmz')));
     await _wait(tester, const Duration(seconds: 3));
-    await _picture(tester, 'export_sheet');
+    await _picture(tester, 'export_panel');
     await closeSheet();
 
     // The simulated session: tap its second rotation's pulse rose.

@@ -130,7 +130,7 @@ void main() {
     // 236 confirmed tag-42 pulses, less the one with no signal strength,
     // which is not drawn (the map's smoothing still uses it, as the
     // Python's does).
-    expect(find.text('235 of 235 pulses kept'), findsOneWidget);
+    expect(find.textContaining('235 of 235 pulses kept'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('signal-map-show')));
     await settle();
     await tester.pump();
@@ -144,15 +144,16 @@ void main() {
     await tester.pump();
     final kept = tester
         .widget<Text>(find.byKey(const ValueKey('kept-count')))
-        .data!;
-    final n = int.parse(kept.split(' ').first);
+        .textSpan!
+        .toPlainText();
+    final n = int.parse(RegExp(r'(\d+) of').firstMatch(kept)![1]!);
     expect(n, lessThan(235));
     expect(n, greaterThan(200));
     expect(find.textContaining('Cruise 60.0 m'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('bounds-reset')));
     await settle();
     await tester.pump();
-    expect(find.text('235 of 235 pulses kept'), findsOneWidget);
+    expect(find.textContaining('235 of 235 pulses kept'), findsOneWidget);
 
     // Export for Google Earth: a zip holding doc.kml, the surface and the
     // pulses.
@@ -173,10 +174,11 @@ void main() {
     expect(text, contains('Strongest signal (not the tag position)'));
     expect(find.textContaining('Saved to /tmp/'), findsOneWidget);
 
-    // Close the sheet; tap the strongest signal for its card.
-    Navigator.of(tester.element(find.byKey(const ValueKey('signal-map-sheet'))))
-        .pop();
+    // The panel leaves the map in view; close it, and tap the strongest
+    // signal for its card.
+    await tester.tap(find.byKey(const ValueKey('signal-panel-close')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('signal-panel')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('strongest-signal')),
         warnIfMissed: false);
     await tester.pump();

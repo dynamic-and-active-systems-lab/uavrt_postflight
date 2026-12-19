@@ -12,6 +12,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../logs/bearing_layers.dart' show InfoCard;
 import '../logs/flight_layers.dart';
+import '../map/widgets/map_glass.dart';
 import 'png.dart';
 import 'surface.dart';
 
@@ -221,218 +222,297 @@ String _clock(double unixSeconds) {
 String timeLabel(double t, double first) =>
     '${_clock(t)} (${((t - first) / 60).toStringAsFixed(1)} min)';
 
-/// **The Signal map sheet**: the surface switch and floor, and the time
-/// and altitude bounds with Cruise only. Changes apply as they are made,
-/// through [onView] and [onSetting].
-Future<void> showSignalMapSheet(
-  BuildContext context, {
-  required FlightView view,
-  required SignalMapSetting setting,
-  required ValueChanged<FlightView> onView,
-  required ValueChanged<SignalMapSetting> onSetting,
-  required Future<String?> Function() onExport,
-}) {
-  var v = view;
-  var s = setting;
-  final all = view.tagPulses;
-  final logAll = view.flight.read.records;
-  double lo(Iterable<double> xs) => xs.where((x) => x.isFinite).fold(double.infinity, math.min);
-  double hi(Iterable<double> xs) => xs.where((x) => x.isFinite).fold(-double.infinity, math.max);
-  final tMin = lo(all.map((r) => r.startTimeSeconds));
-  final tMax = hi(all.map((r) => r.startTimeSeconds));
-  final aMin = lo(all.map((r) => r.altRel)).floorToDouble();
-  final aMax = hi(all.map((r) => r.altRel)).ceilToDouble();
-  final first = lo(logAll.map((r) => r.startTimeSeconds));
-  String? cruiseNote;
-  String? exportNote;
+/// **The Signal map panel**, docked at the bottom of the map so the pulses
+/// stay in view while the handles move (Michael, 2026-12-19: the sheet
+/// covered them). In TriTrack's glass, collapsible to one line. The pulses
+/// follow the time and altitude handles as they move ([onView] with
+/// `live: true`); the signal map is recomputed when a handle is let go.
+class SignalPanel extends StatefulWidget {
+  const SignalPanel({
+    super.key,
+    required this.view,
+    required this.setting,
+    required this.onView,
+    required this.onSetting,
+    required this.onExport,
+    required this.onClose,
+  });
 
-  return showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    isScrollControlled: true,
-    builder: (context) => StatefulBuilder(builder: (context, setSheet) {
-      final theme = Theme.of(context);
-      final small = theme.textTheme.bodySmall;
-      final kept = v.pulses.length;
-      final canBound = all.length >= 2 && tMax > tMin;
-      final tr = v.timeRange ?? (tMin, tMax);
-      final ar = v.altRange ?? (aMin, aMax);
-      void setView(FlightView nv) {
-        setSheet(() => v = nv);
-        onView(nv);
-      }
+  final FlightView view;
+  final SignalMapSetting setting;
+  final void Function(FlightView view, {required bool live}) onView;
+  final ValueChanged<SignalMapSetting> onSetting;
+  final Future<String?> Function() onExport;
+  final VoidCallback onClose;
 
-      void setSetting(SignalMapSetting ns) {
-        setSheet(() => s = ns);
-        onSetting(ns);
-      }
+  @override
+  State<SignalPanel> createState() => _SignalPanelState();
+}
 
-      return SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            key: const ValueKey('signal-map-sheet'),
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Signal map · tag ${v.tag}', style: theme.textTheme.titleMedium),
-              Text('$kept of ${all.length} pulses kept', key: const ValueKey('kept-count'),
-                  style: small),
-              SwitchListTile(
-                key: const ValueKey('signal-map-show'),
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Show the signal map'),
-                subtitle: const Text('Signal strength between the pulses, '
-                    'and where it was strongest'),
-                value: s.show,
-                onChanged: (x) => setSetting(s.copyWith(show: x)),
-              ),
-              Text('Hide more than ${s.floorDb.round()} dB below the peak',
-                  style: theme.textTheme.bodyMedium),
-              Slider(
-                key: const ValueKey('signal-floor'),
-                min: 3,
-                max: 30,
-                divisions: 27,
-                value: s.floorDb.clamp(3, 30),
-                label: '${s.floorDb.round()} dB',
-                onChanged: s.show ? (x) => setSheet(() => s = s.copyWith(floorDb: x)) : null,
-                onChangeEnd: (x) => setSetting(s.copyWith(floorDb: x)),
-              ),
-              const Divider(),
-              Text('Time', style: theme.textTheme.bodyMedium),
-              if (canBound) ...[
-                RangeSlider(
-                  key: const ValueKey('time-range'),
-                  min: tMin,
-                  max: tMax,
-                  values: RangeValues(tr.$1.clamp(tMin, tMax), tr.$2.clamp(tMin, tMax)),
-                  onChanged: (x) => setSheet(() => v = v.copyWith(timeRange: (x.start, x.end))),
-                  onChangeEnd: (x) => setView(v.copyWith(timeRange: (x.start, x.end))),
-                ),
-                Text('${timeLabel(tr.$1, first)}  to  ${timeLabel(tr.$2, first)}',
-                    key: const ValueKey('time-range-label'), style: small),
-              ],
-              const SizedBox(height: 8),
-              Text('Altitude above launch', style: theme.textTheme.bodyMedium),
-              if (aMax > aMin) ...[
-                RangeSlider(
-                  key: const ValueKey('alt-range'),
-                  min: aMin,
-                  max: aMax,
-                  values: RangeValues(ar.$1.clamp(aMin, aMax), ar.$2.clamp(aMin, aMax)),
-                  onChanged: (x) => setSheet(() => v = v.copyWith(altRange: (x.start, x.end))),
-                  onChangeEnd: (x) => setView(v.copyWith(altRange: (x.start, x.end))),
-                ),
-                Text('${ar.$1.toStringAsFixed(1)} m  to  ${ar.$2.toStringAsFixed(1)} m',
-                    key: const ValueKey('alt-range-label'), style: small),
-              ],
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      key: const ValueKey('cruise-only'),
-                      onPressed: () {
-                        final w = cruiseWindow(
-                          [for (final r in logAll) r.startTimeSeconds],
-                          [for (final r in logAll) r.altRel],
-                          bandM: s.cruiseBandM,
-                        );
-                        if (w == null) {
-                          setSheet(() => cruiseNote =
-                              'No altitudes in this log to find a cruise from.');
-                          return;
-                        }
-                        cruiseNote = 'Cruise ${w.median.toStringAsFixed(1)} m '
-                            '(the median), ± ${s.cruiseBandM.round()} m.';
-                        setView(v.copyWith(timeRange: w.time, altRange: w.alt));
-                      },
-                      child: const Text('Cruise only'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextButton(
-                      key: const ValueKey('bounds-reset'),
-                      onPressed: v.bounded
-                          ? () {
-                              cruiseNote = null;
-                              setView(v.copyWith(clearBounds: true));
-                            }
-                          : null,
-                      child: const Text('Whole log'),
-                    ),
-                  ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  cruiseNote ??
-                      'Cruise only keeps the time the drone held its cruising '
-                          'altitude (the median, ± the band), cutting the takeoff '
-                          'and landing. For constant-altitude flights; not for '
-                          'terrain following.',
-                  style: small,
-                ),
-              ),
-              Row(
-                children: [
-                  Expanded(
-                      child: Text('Cruise band ± ${s.cruiseBandM.round()} m',
-                          style: theme.textTheme.bodyMedium)),
-                  IconButton(
-                    key: const ValueKey('cruise-band-less'),
-                    tooltip: 'Narrower band',
-                    icon: const Icon(Icons.remove),
-                    onPressed: s.cruiseBandM > 1
-                        ? () => setSetting(s.copyWith(cruiseBandM: s.cruiseBandM - 1))
-                        : null,
-                  ),
-                  IconButton(
-                    key: const ValueKey('cruise-band-more'),
-                    tooltip: 'Wider band',
-                    icon: const Icon(Icons.add),
-                    onPressed: s.cruiseBandM < 30
-                        ? () => setSetting(s.copyWith(cruiseBandM: s.cruiseBandM + 1))
-                        : null,
-                  ),
-                ],
-              ),
-              const Divider(),
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: FilledButton.icon(
-                  key: const ValueKey('export-kmz'),
-                  icon: const Icon(Icons.public),
-                  label: const Text('Export for Google Earth'),
-                  onPressed: () async {
-                    final where = await onExport();
-                    if (where != null) {
-                      setSheet(() => exportNote = 'Saved to $where.');
-                    }
-                  },
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  exportNote ??
-                      'A KMZ of what the map shows: the signal map and its '
-                          'contour lines, the pulses kept, the strongest signal '
-                          'and lobes, and the flight path, bearings and estimate '
-                          'when they are on.',
-                  key: const ValueKey('export-note'),
-                  style: small,
-                ),
-              ),
-            ],
+class _SignalPanelState extends State<SignalPanel> {
+  bool _collapsed = false;
+  double? _floorDragging;
+  String? _cruiseNote;
+  String? _exportNote;
+
+  static double _lo(Iterable<double> xs) =>
+      xs.where((x) => x.isFinite).fold(double.infinity, math.min);
+  static double _hi(Iterable<double> xs) =>
+      xs.where((x) => x.isFinite).fold(-double.infinity, math.max);
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+      builder: (context, box) => _build(context, box.maxWidth < 500));
+
+  Widget _build(BuildContext context, bool compact) {
+    final v = widget.view;
+    final s = widget.setting;
+    final theme = Theme.of(context);
+    final small = theme.textTheme.bodySmall;
+    final all = v.tagPulses;
+    final logAll = v.flight.read.records;
+    final tMin = _lo(all.map((r) => r.startTimeSeconds));
+    final tMax = _hi(all.map((r) => r.startTimeSeconds));
+    final aMin = _lo(all.map((r) => r.altRel)).floorToDouble();
+    final aMax = _hi(all.map((r) => r.altRel)).ceilToDouble();
+    final first = _lo(logAll.map((r) => r.startTimeSeconds));
+    final canBound = all.length >= 2 && tMax > tMin;
+    final tr = v.timeRange ?? (tMin, tMax);
+    final ar = v.altRange ?? (aMin, aMax);
+    final floor = _floorDragging ?? s.floorDb;
+    // A phone held upright ([compact]): shorter readouts, so the sliders
+    // keep their room.
+    final valueWidth = compact ? 100.0 : 150.0;
+    String hm(double t) => _clock(t).substring(0, 5);
+
+    Widget label(String text) => Text(text, style: theme.textTheme.labelMedium);
+    const dense = SliderThemeData(
+      trackHeight: 3,
+      overlayShape: RoundSliderOverlayShape(overlayRadius: 14),
+      rangeThumbShape: RoundRangeSliderThumbShape(enabledThumbRadius: 8),
+      thumbShape: RoundSliderThumbShape(enabledThumbRadius: 8),
+    );
+
+    final header = Row(
+      children: [
+        Expanded(
+          child: Text.rich(
+            TextSpan(children: [
+              TextSpan(
+                  text: 'Signal map · tag ${v.tag}   ',
+                  style: const TextStyle(fontWeight: FontWeight.w800)),
+              TextSpan(text: '${v.pulses.length} of ${all.length} pulses kept'),
+            ]),
+            key: const ValueKey('kept-count'),
+            style: theme.textTheme.bodyMedium,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
-      );
-    }),
-  );
+        Switch(
+          key: const ValueKey('signal-map-show'),
+          value: s.show,
+          onChanged: (x) => widget.onSetting(s.copyWith(show: x)),
+        ),
+        IconButton(
+          key: const ValueKey('signal-panel-collapse'),
+          tooltip: _collapsed ? 'Show the controls' : 'Hide the controls',
+          icon: Icon(_collapsed ? Icons.expand_less : Icons.expand_more),
+          onPressed: () => setState(() => _collapsed = !_collapsed),
+        ),
+        IconButton(
+          key: const ValueKey('signal-panel-close'),
+          tooltip: 'Close',
+          icon: const Icon(Icons.close),
+          onPressed: widget.onClose,
+        ),
+      ],
+    );
+
+    final body = <Widget>[
+      Row(children: [
+        SizedBox(width: 60, child: label('Floor')),
+        Expanded(
+          child: SliderTheme(
+            data: dense,
+            child: Slider(
+              key: const ValueKey('signal-floor'),
+              min: 3,
+              max: 30,
+              divisions: 27,
+              value: floor.clamp(3, 30),
+              label: '${floor.round()} dB',
+              onChanged: s.show ? (x) => setState(() => _floorDragging = x) : null,
+              onChangeEnd: (x) {
+                setState(() => _floorDragging = null);
+                widget.onSetting(s.copyWith(floorDb: x));
+              },
+            ),
+          ),
+        ),
+        SizedBox(
+            width: valueWidth,
+            child: Text(compact ? '${floor.round()} dB' : '${floor.round()} dB below the peak',
+                style: small)),
+      ]),
+      if (canBound)
+        Row(children: [
+          SizedBox(width: 60, child: label('Time')),
+          Expanded(
+            child: SliderTheme(
+              data: dense,
+              child: RangeSlider(
+                key: const ValueKey('time-range'),
+                min: tMin,
+                max: tMax,
+                values: RangeValues(tr.$1.clamp(tMin, tMax), tr.$2.clamp(tMin, tMax)),
+                onChanged: (x) =>
+                    widget.onView(v.copyWith(timeRange: (x.start, x.end)), live: true),
+                onChangeEnd: (x) =>
+                    widget.onView(v.copyWith(timeRange: (x.start, x.end)), live: false),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: valueWidth,
+            child: Text(
+                compact
+                    ? '${hm(tr.$1)}–${hm(tr.$2)}\n'
+                        '${((tr.$1 - first) / 60).toStringAsFixed(1)}–'
+                        '${((tr.$2 - first) / 60).toStringAsFixed(1)} min'
+                    : '${_clock(tr.$1)} – ${_clock(tr.$2)}\n'
+                        '${((tr.$1 - first) / 60).toStringAsFixed(1)} – '
+                        '${((tr.$2 - first) / 60).toStringAsFixed(1)} min',
+                key: const ValueKey('time-range-label'),
+                style: small),
+          ),
+        ]),
+      if (aMax > aMin)
+        Row(children: [
+          SizedBox(width: 60, child: label('Altitude')),
+          Expanded(
+            child: SliderTheme(
+              data: dense,
+              child: RangeSlider(
+                key: const ValueKey('alt-range'),
+                min: aMin,
+                max: aMax,
+                values: RangeValues(ar.$1.clamp(aMin, aMax), ar.$2.clamp(aMin, aMax)),
+                onChanged: (x) =>
+                    widget.onView(v.copyWith(altRange: (x.start, x.end)), live: true),
+                onChangeEnd: (x) =>
+                    widget.onView(v.copyWith(altRange: (x.start, x.end)), live: false),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: valueWidth,
+            child: Text(
+                compact
+                    ? '${ar.$1.round()} – ${ar.$2.round()} m'
+                    : '${ar.$1.toStringAsFixed(1)} – ${ar.$2.toStringAsFixed(1)} m\nabove launch',
+                key: const ValueKey('alt-range-label'),
+                style: small),
+          ),
+        ]),
+      Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          OutlinedButton(
+            key: const ValueKey('cruise-only'),
+            onPressed: () {
+              final w = cruiseWindow(
+                [for (final r in logAll) r.startTimeSeconds],
+                [for (final r in logAll) r.altRel],
+                bandM: s.cruiseBandM,
+              );
+              if (w == null) {
+                setState(() => _cruiseNote = 'No altitudes in this log to find a cruise from.');
+                return;
+              }
+              setState(() => _cruiseNote = 'Cruise ${w.median.toStringAsFixed(1)} m '
+                  '(the median), ± ${s.cruiseBandM.round()} m.');
+              widget.onView(v.copyWith(timeRange: w.time, altRange: w.alt), live: false);
+            },
+            child: const Text('Cruise only'),
+          ),
+          IconButton(
+            key: const ValueKey('cruise-band-less'),
+            tooltip: 'Narrower band',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.remove),
+            onPressed: s.cruiseBandM > 1
+                ? () => widget.onSetting(s.copyWith(cruiseBandM: s.cruiseBandM - 1))
+                : null,
+          ),
+          Text('± ${s.cruiseBandM.round()} m', style: small),
+          IconButton(
+            key: const ValueKey('cruise-band-more'),
+            tooltip: 'Wider band',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.add),
+            onPressed: s.cruiseBandM < 30
+                ? () => widget.onSetting(s.copyWith(cruiseBandM: s.cruiseBandM + 1))
+                : null,
+          ),
+          TextButton(
+            key: const ValueKey('bounds-reset'),
+            onPressed: v.bounded
+                ? () {
+                    setState(() => _cruiseNote = null);
+                    widget.onView(v.copyWith(clearBounds: true), live: false);
+                  }
+                : null,
+            child: const Text('Whole log'),
+          ),
+          FilledButton.icon(
+            key: const ValueKey('export-kmz'),
+            icon: const Icon(Icons.public, size: 18),
+            label: const Text('Google Earth'),
+            onPressed: () async {
+              final where = await widget.onExport();
+              if (where != null && mounted) {
+                setState(() => _exportNote = 'Saved to $where.');
+              }
+            },
+          ),
+        ],
+      ),
+      Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Text(
+          _exportNote ??
+              _cruiseNote ??
+              'Cruise only keeps the time the drone held its median altitude, '
+                  '± the band, cutting takeoff and landing: for constant-altitude '
+                  'flights, not terrain following.',
+          key: const ValueKey('export-note'),
+          style: small,
+        ),
+      ),
+    ];
+
+    return MapGlassPill(
+      key: const ValueKey('signal-panel'),
+      radius: 14,
+      padding: const EdgeInsets.fromLTRB(12, 2, 2, 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          header,
+          if (!_collapsed)
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: body,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
