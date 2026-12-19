@@ -81,8 +81,10 @@ def rows_for(t, tag, snr, conf, xe, yn, alt):
     out = []
     for k in range(len(t)):
         s = "nan" if not np.isfinite(snr[k]) else "%.6f" % snr[k]
+        # A detection score that varies, so it has a surface of its own.
+        score = "nan" if not np.isfinite(snr[k]) else "%.6f" % (0.05 + snr[k] / 100.0)
         out.append(["7", str(tag), "150000000", "%.6f" % t[k], "%.6f" % (t[k] + 1.5), s,
-                    "0.1", "0", "0", "0", "1e-10", "1", str(int(conf[k])),
+                    score, "0", "0", "0", "1e-10", "1", str(int(conf[k])),
                     "%.8f" % lat[k], "%.8f" % lon[k], "%.3f" % alt[k],
                     "0", "0", "0", "0"])
     return out
@@ -207,6 +209,22 @@ def answer(table, kw):
             out["floors"]["%g" % db] = {"level_db": info["level_db"],
                                        "cells_above": info["cells_above"],
                                        "coverage": info["coverage"]}
+    # The other properties' surfaces, as python/pulseplotter.py maps its
+    # Property: the selection's values, the same moving mean, build_grid at
+    # the signal map's spacing.
+    import analysis as an
+    import geodesy as gd
+    home = (r["home"][0], r["home"][1], 0.0)
+    xe, yn, _ = gd.geo2enu(table.lat[sel], table.lon[sel], table.alt_rel[sel], home)
+    time_sec = table.start_time_seconds - table.start_time_seconds[0]
+    out["properties"] = {}
+    for name, vals in (("score", table.stft_score[sel]), ("time", time_sec[sel]),
+                       ("altitude", table.alt_rel[sel])):
+        v = an.movmean(np.asarray(vals, dtype=float), r["smooth"])
+        _, _, g, _ = an.build_grid(xe, yn, v, r["grid"]["res_m"]) if out["grid"] else (0, 0, None, 0)
+        out["properties"][name] = None if g is None else {
+            "nx": int(g.shape[1]), "ny": int(g.shape[0]),
+            "values": [_num(x) for x in g.ravel()]}
     for p in r["peaks"]:
         out["peaks"].append({k: (_num(p[k]) if isinstance(p[k], float) else p[k])
                              for k in ("row", "col", "x", "y", "value", "prominence",

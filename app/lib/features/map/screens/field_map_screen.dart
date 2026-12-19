@@ -11,7 +11,7 @@ import '../../analysis/kmz_save.dart';
 import '../../analysis/signal_map_layers.dart';
 import '../../../localization/coordinate_projection.dart' show GeoPoint;
 import '../services/geo_math.dart' show destinationPoint;
-import '../../analysis/surface.dart' show SignalMap;
+import '../../analysis/surface.dart' show PulseProperty, SignalMap;
 import '../../logs/bearing_layers.dart';
 import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
@@ -100,8 +100,8 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
   /// it is drawn, so the two read alike; the pulses' own otherwise.
   ({double min, double max})? get _signalColors {
     final m = _signal;
-    if (m?.grid == null || _surfacePng == null) return null;
-    final r = m!.valueRange;
+    if (m?.displayGrid == null || _surfacePng == null) return null;
+    final r = m!.displayRange;
     return (min: r.$1, max: r.$2);
   }
 
@@ -131,7 +131,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     }
     final floorDb = _signalSetting.floorDb;
     final done = m;
-    final png = done.grid == null
+    final png = done.displayGrid == null
         ? null
         : await surfacePngOffThread(done, floorDb);
     if (!mounted || run != _signalRun) return;
@@ -343,6 +343,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
     if (f == null) return;
     final usable = drawableBearings(f.bearings, f.tag);
     var layers = _layers;
+    var colorBy = f.colorBy;
     final estimate = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
@@ -374,6 +375,29 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                             '${usable.length == 1 ? '' : 's'} for tag ${f.tag}.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
+                  const SizedBox(height: 8),
+                  Text('Color the pulses and the map by',
+                      style: Theme.of(context).textTheme.bodyMedium),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final p in PulseProperty.values)
+                        ChoiceChip(
+                          key: ValueKey('color-by-${p.name}'),
+                          label: Text(p.label),
+                          selected: colorBy == p,
+                          onSelected: (_) => setSheet(() => colorBy = p),
+                        ),
+                    ],
+                  ),
+                  Text(
+                    'The strongest signal, the lobes and the floor always come '
+                    'from the signal strength.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
                   sw('layer-bearings', 'Bearings', layers.bearings,
                       (x) => layers = layers.copyWith(bearings: x)),
                   sw('layer-wedges', 'Uncertainty wedges', layers.wedges,
@@ -405,13 +429,16 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
       ),
     );
     if (!mounted) return;
+    final recolor = colorBy != f.colorBy && identical(_flight, f);
     setState(() {
       _layers = layers;
+      if (recolor) _flight = f.copyWith(colorBy: colorBy);
       if (estimate == true) {
         _clearCards();
         _estimate = BearingEstimate.of(f.tag, usable);
       }
     });
+    if (recolor) _updateSignal();
     final p = _estimate?.position;
     if (estimate == true && p != null) {
       _mapController.fitCamera(CameraFit.coordinates(
@@ -487,7 +514,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                 ),
                 children: [
                   BasemapLayers(category: _category),
-                  if (_flight != null && _signal?.grid != null && _surfacePng != null)
+                  if (_flight != null && _signal?.displayGrid != null && _surfacePng != null)
                     ...surfaceLayers(_signal!, _surfacePng!),
                   // Drawing-only layers ignore pointers: flutter_map's polygon
                   // and line layers claim a tap inside any of their shapes,
@@ -586,8 +613,10 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
                   if (_flight != null) ...[
                     FlightTagPill(view: _flight!, onTap: _openFlightSheet),
                     const SizedBox(height: 8),
-                    if ((_signalColors ?? _flight!.snrRange) != null) ...[
-                      SnrLegend(range: (_signalColors ?? _flight!.snrRange)!),
+                    if ((_signalColors ?? _flight!.colorRange) != null) ...[
+                      SnrLegend(
+                          range: (_signalColors ?? _flight!.colorRange)!,
+                          property: _flight!.colorBy),
                       const SizedBox(height: 8),
                     ],
                     if (_flight!.showPath) ...[

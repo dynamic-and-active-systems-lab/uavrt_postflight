@@ -158,6 +158,20 @@ void main() {
     await _picture(tester, 'signal_two_lobes');
     await tester.tap(find.byTooltip('Close'));
 
+    // Color by time: the pulses and the map, with its legend.
+    Future<void> colorBy(String name) async {
+      await tester.tap(find.byTooltip('Layers'));
+      await _wait(tester, const Duration(seconds: 1));
+      await tester.tap(find.byKey(ValueKey('color-by-$name')));
+      await tester.pump();
+      Navigator.of(tester.element(find.byKey(const ValueKey('layers-sheet')))).pop();
+      await _wait(tester, const Duration(seconds: 3));
+    }
+
+    await colorBy('time');
+    await _picture(tester, 'color_by_time');
+    await colorBy('snr');
+
     // The Google Earth export, to the app's temporary folder.
     KmzSaver.instance = _TmpKmz();
     await sheet();

@@ -16,10 +16,15 @@ KmzContent signalMapKmzContent({
   List<KmlLine> bearings = const [],
   (double, double)? estimate,
 }) {
-  final g = map.grid;
+  // Colored by another property, the map and the pulses carry it, as the
+  // Python plotter exports its Property (time in seconds since the log's
+  // first row); the floor is a signal strength level and is not applied.
+  final p = map.property;
+  final t0 = records.isEmpty ? 0.0 : records.first.startTimeSeconds;
+  final g = map.displayGrid;
   List<double>? lats, lons, values;
   if (g != null) {
-    final mask = signalFloor(g, floorDb).mask;
+    final mask = signalFloor(g, p == PulseProperty.snr ? floorDb : null).mask;
     lats = [for (final y in g.ys) map.frame.lat(y)];
     lons = [for (final x in g.xs) map.frame.lon(x)];
     values = [
@@ -29,18 +34,24 @@ KmzContent signalMapKmzContent({
   }
   final pts = [
     for (final i in map.selected)
-      if (records[i].snr.isFinite) records[i],
+      if (p.of(records[i], t0).isFinite) records[i],
   ];
+  final valueName = switch (p) {
+    PulseProperty.snr => 'SNR (dB)',
+    PulseProperty.score => 'Detection score',
+    PulseProperty.time => 'Time (s)',
+    PulseProperty.altitude => 'Altitude (m)',
+  };
   return KmzContent(
     name: name,
-    description: 'Tag $tag, signal strength',
-    valueName: 'SNR (dB)',
+    description: 'Tag $tag, ${p == PulseProperty.snr ? 'signal strength' : p.label.toLowerCase()}',
+    valueName: valueName,
     gridLats: lats,
     gridLons: lons,
     gridValues: values,
     pointLat: [for (final p in pts) p.lat],
     pointLon: [for (final p in pts) p.lon],
-    pointValue: [for (final p in pts) p.snr],
+    pointValue: [for (final r in pts) p.of(r, t0)],
     pointFolderName: 'Pulses (tag $tag)',
     markerLat: [for (final p in map.peaks) p.lat],
     markerLon: [for (final p in map.peaks) p.lon],

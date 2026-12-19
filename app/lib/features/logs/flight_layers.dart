@@ -7,7 +7,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/theme/new_look.dart';
-import '../analysis/surface.dart' show PulseSelection;
+import '../analysis/surface.dart' show PulseProperty, PulseSelection;
 import '../map/widgets/map_glass.dart';
 import 'flight_folder.dart';
 import 'flights_screen.dart';
@@ -124,7 +124,31 @@ class FlightView {
     this.rotations = const [],
     this.timeRange,
     this.altRange,
+    this.colorBy = PulseProperty.snr,
   });
+
+  /// What the pulses (and the signal map) are colored by.
+  final PulseProperty colorBy;
+
+  /// The log's first row's time, which Time is counted from.
+  double get t0 => flight.read.pythonRecords.isEmpty
+      ? 0
+      : flight.read.pythonRecords.first.startTimeSeconds;
+
+  /// [r]'s value of [colorBy].
+  double colorValue(PulseRecord r) => colorBy.of(r, t0);
+
+  /// The range of [colorBy] over the drawn pulses, for colors and legend.
+  ({double min, double max})? get colorRange {
+    var lo = double.infinity, hi = double.negativeInfinity;
+    for (final r in pulses) {
+      final v = colorValue(r);
+      if (!v.isFinite) continue;
+      lo = math.min(lo, v);
+      hi = math.max(hi, v);
+    }
+    return lo.isFinite ? (min: lo, max: hi) : null;
+  }
 
   /// The time and altitude bounds the person set (inclusive; null for
   /// none), in the log's start_time_seconds and metres above launch.
@@ -167,6 +191,7 @@ class FlightView {
     (double, double)? timeRange,
     (double, double)? altRange,
     bool clearBounds = false,
+    PulseProperty? colorBy,
   }) =>
       FlightView(
         flight: flight,
@@ -177,6 +202,7 @@ class FlightView {
         rotations: rotations ?? this.rotations,
         timeRange: clearBounds ? null : timeRange ?? this.timeRange,
         altRange: clearBounds ? null : altRange ?? this.altRange,
+        colorBy: colorBy ?? this.colorBy,
       );
 
   /// Where the aircraft was by the pulse log: every pulse of every tag in
@@ -271,8 +297,14 @@ const telemetryPathColor = Color(0xFF38BDF8);
 /// map's colors when it is drawn.
 List<Widget> flightLayers(FlightView view,
     {({double min, double max})? colorRange}) {
-  final range = colorRange ?? view.snrRange;
-  final pulses = [...view.pulses]..sort((a, b) => a.snr.compareTo(b.snr));
+  final range = colorRange ?? view.colorRange;
+  // Highest value drawn last, so it is never hidden; no value, first.
+  double key(PulseRecord r) {
+    final v = view.colorValue(r);
+    return v.isFinite ? v : double.negativeInfinity;
+  }
+
+  final pulses = [...view.pulses]..sort((a, b) => key(a).compareTo(key(b)));
   return [
     if (view.showPath)
       PolylineLayer(
@@ -298,7 +330,9 @@ List<Widget> flightLayers(FlightView view,
             CircleMarker(
               point: LatLng(r.lat, r.lon),
               radius: 5,
-              color: snrColor(r.snr, range),
+              color: view.colorValue(r).isFinite
+                  ? snrColor(view.colorValue(r), range)
+                  : Colors.grey,
               borderColor: Colors.black.withValues(alpha: 0.6),
               borderStrokeWidth: 1,
             ),
@@ -374,9 +408,10 @@ class FlightTagPill extends StatelessWidget {
 /// The signal strength legend: the ramp from the weakest drawn pulse to the
 /// strongest, in the glass of the map's other readouts.
 class SnrLegend extends StatelessWidget {
-  const SnrLegend({super.key, required this.range});
+  const SnrLegend({super.key, required this.range, this.property = PulseProperty.snr});
 
   final ({double min, double max}) range;
+  final PulseProperty property;
 
   @override
   Widget build(BuildContext context) {
@@ -387,7 +422,11 @@ class SnrLegend extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('${range.min.toStringAsFixed(1)} dB', style: style),
+            if (property != PulseProperty.snr) ...[
+              Text(property.label, style: style.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(width: 6),
+            ],
+            Text(property.format(range.min), style: style),
             const SizedBox(width: 6),
             Container(
               width: 80,
@@ -398,7 +437,7 @@ class SnrLegend extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 6),
-            Text('${range.max.toStringAsFixed(1)} dB', style: style),
+            Text(property.format(range.max), style: style),
           ],
         ),
       ),

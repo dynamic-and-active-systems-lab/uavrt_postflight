@@ -106,6 +106,30 @@ void main() {
       expect(map.medianDb, closeTo(_n(q['median_snr_db']), 1e-9));
       expect(map.weak, q['weak']);
 
+      // The other properties' surfaces (pulseplotter.py's Property menu).
+      final props = e['properties']! as Map<String, Object?>;
+      for (final (key, p) in [
+        ('score', PulseProperty.score),
+        ('time', PulseProperty.time),
+        ('altitude', PulseProperty.altitude),
+      ]) {
+        final want = props[key] as Map<String, Object?>?;
+        final got = buildSignalMap(read.pythonRecords, selectionFrom(e), property: p)
+            .propertyGrid;
+        expect(got == null, want == null, reason: '$key surface');
+        if (want == null) continue;
+        expect((got!.nx, got.ny), (want['nx'], want['ny']), reason: key);
+        final wv = want['values']! as List;
+        var worstP = 0.0;
+        for (var i = 0; i < wv.length; i++) {
+          final w = _n(wv[i]), gv = got.values[i];
+          expect(w.isNaN, gv.isNaN, reason: '$key cell $i');
+          if (!w.isNaN && (w - gv).abs() > worstP) worstP = (w - gv).abs();
+        }
+        expect(worstP, lessThan(1e-9 * (key == 'time' ? 1000 : 1)),
+            reason: '$key: largest difference $worstP');
+      }
+
       final floors = e['floors']! as Map<String, Object?>;
       for (final db in floors.keys) {
         final f = floors[db]! as Map<String, Object?>;

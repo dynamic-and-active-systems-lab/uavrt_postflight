@@ -606,6 +606,36 @@ List<Peak> findPeaks(Grid g, LocalFrame frame,
 // The pipeline (fieldreview.review)
 // ---------------------------------------------------------------------------
 
+/// What the pulses and the map can be colored by: the Python plotter's
+/// Property menu (python/pulseplotter.py PROPERTIES).
+enum PulseProperty {
+  snr('Signal strength', 'dB'),
+  score('Detection score', ''),
+  time('Time', 'min'),
+  altitude('Altitude', 'm');
+
+  const PulseProperty(this.label, this.unit);
+  final String label, unit;
+
+  /// [r]'s value: SNR in dB; the detection score (stft_score of a type-7
+  /// row, score_ratio of a type-20 row); seconds since [t0], the log's
+  /// first row, as the Python's time_sec; metres above launch.
+  double of(PulseRecord r, double t0) => switch (this) {
+        snr => r.snr,
+        score => r.score,
+        time => r.startTimeSeconds - t0,
+        altitude => r.altRel,
+      };
+
+  /// A value as the legend shows it (time in minutes).
+  String format(double v) => switch (this) {
+        snr => '${v.toStringAsFixed(1)} dB',
+        score => v.toStringAsFixed(2),
+        time => '${(v / 60).toStringAsFixed(1)} min',
+        altitude => '${v.toStringAsFixed(0)} m',
+      };
+}
+
 class SignalMap {
   SignalMap({
     required this.selected,
@@ -615,7 +645,33 @@ class SignalMap {
     required this.bearing,
     required this.peaks,
     required this.medianDb,
+    this.property = PulseProperty.snr,
+    this.propertyGrid,
   });
+
+  /// What the map is colored by. The strongest signal, the lobes, the
+  /// floor and the bearing always come from the signal strength [grid].
+  final PulseProperty property;
+
+  /// The surface of [property] when it is not the signal strength: the
+  /// same smoothing and grid as the signal map, as python/pulseplotter.py
+  /// maps its Property.
+  final Grid? propertyGrid;
+
+  /// The surface drawn.
+  Grid? get displayGrid => property == PulseProperty.snr ? grid : propertyGrid;
+
+  /// [displayGrid]'s range, which the colors are pinned to.
+  (double, double) get displayRange {
+    var lo = double.infinity, hi = -double.infinity;
+    for (final v in displayGrid?.values ?? Float64List(0)) {
+      if (v.isFinite) {
+        lo = math.min(lo, v);
+        hi = math.max(hi, v);
+      }
+    }
+    return (lo, hi);
+  }
 
   /// Indices into the records the map was built from.
   final List<int> selected;
@@ -665,7 +721,9 @@ class SignalMap {
 /// order) and [sel]. The frame is anchored on the log's first row, as the
 /// Python's is.
 SignalMap buildSignalMap(List<PulseRecord> records, PulseSelection sel,
-    {int smooth = defaultSmooth}) {
+    {int smooth = defaultSmooth,
+    double? gridRes,
+    PulseProperty property = PulseProperty.snr}) {
   final selected = selectPulses(records, sel);
   final frame = LocalFrame(
       records.isEmpty ? 0 : records.first.lat, records.isEmpty ? 0 : records.first.lon);
@@ -674,7 +732,14 @@ SignalMap buildSignalMap(List<PulseRecord> records, PulseSelection sel,
   final snr = [for (final i in selected) records[i].snr];
   final prop = smooth > 1 ? movmean(snr, smooth) : Float64List.fromList(snr);
   final rule = gridSpacing(xe, yn);
-  final grid = selected.isEmpty ? null : buildGrid(xe, yn, prop, rule.res);
+  final res = gridRes ?? rule.res;
+  final grid = selected.isEmpty ? null : buildGrid(xe, yn, prop, res);
+  Grid? propertyGrid;
+  if (property != PulseProperty.snr && selected.isNotEmpty) {
+    final t0 = records.first.startTimeSeconds;
+    final v = [for (final i in selected) property.of(records[i], t0)];
+    propertyGrid = buildGrid(xe, yn, smooth > 1 ? movmean(v, smooth) : v, res);
+  }
   if (grid == null) {
     return SignalMap(
       selected: selected,
@@ -684,6 +749,8 @@ SignalMap buildSignalMap(List<PulseRecord> records, PulseSelection sel,
       bearing: (deg: double.nan, confidence: double.nan, spreadDeg: double.nan),
       peaks: const [],
       medianDb: double.nan,
+      property: property,
+      propertyGrid: propertyGrid,
     );
   }
   return SignalMap(
@@ -697,5 +764,7 @@ SignalMap buildSignalMap(List<PulseRecord> records, PulseSelection sel,
       for (final v in grid.values)
         if (v.isFinite) v,
     ]),
+    property: property,
+    propertyGrid: propertyGrid,
   );
 }

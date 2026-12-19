@@ -308,6 +308,10 @@ class PulseRecord {
   double get frequencyHz => values[2];
   double get startTimeSeconds => values[3];
   double get snr => values[5];
+
+  /// The detection score: stft_score of a type-7 row, score_ratio (field
+  /// 10) of a type-20 row, which the Python reader leaves NaN.
+  double get score => isPythonPulse ? _rawAt(9) : values[6];
   double get detectionStatus => values[11];
   double get confirmedStatus => values[12];
   double get lat => values[13];

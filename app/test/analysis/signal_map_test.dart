@@ -185,5 +185,22 @@ void main() {
     expect(find.byKey(const ValueKey('strongest-card')), findsOneWidget);
     expect(find.textContaining('Strongest signal · tag 42'), findsOneWidget);
     expect(find.textContaining('not where the tag is'), findsOneWidget);
+
+    // Color by altitude, from the Layers sheet: the legend says so, in
+    // metres, and the map is the altitude surface.
+    await tester.tap(find.byTooltip('Layers'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('color-by-altitude')));
+    await tester.pump();
+    Navigator.of(tester.element(find.byKey(const ValueKey('layers-sheet')))).pop();
+    await tester.pumpAndSettle();
+    await settle();
+    await tester.pump();
+    final legend = find.byKey(const ValueKey('flight-snr-legend'));
+    expect(find.descendant(of: legend, matching: find.text('Altitude')), findsOneWidget);
+    expect(find.descendant(of: legend, matching: find.text('60 m')), findsOneWidget);
+    expect(find.byKey(const ValueKey('signal-surface')), findsOneWidget);
+    // The strongest signal stays where the signal strength put it.
+    expect(find.byKey(const ValueKey('strongest-signal')), findsOneWidget);
   });
 }

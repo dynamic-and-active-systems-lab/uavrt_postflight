@@ -45,7 +45,8 @@ class SignalMapSetting {
 Future<SignalMap> computeSignalMap(FlightView view) {
   final records = view.flight.read.pythonRecords;
   final sel = view.selection;
-  return Isolate.run(() => buildSignalMap(records, sel));
+  final property = view.colorBy;
+  return Isolate.run(() => buildSignalMap(records, sel, property: property));
 }
 
 /// [surfacePng] off the UI thread. Top level, so the closure sent to the
@@ -59,11 +60,13 @@ Color _color(double v, (double, double) range) =>
 
 /// The surface as a PNG, one pixel a cell, north up; cells below the floor
 /// and outside the flown area clear. Colors span the whole surface, so
-/// moving the floor only hides cells and never recolors them.
+/// moving the floor only hides cells and never recolors them. Colored by
+/// another property, the whole flown area is drawn: the floor is a signal
+/// strength level and means nothing for time or altitude.
 Uint8List surfacePng(SignalMap m, double floorDb) {
-  final g = m.grid!;
-  final f = signalFloor(g, floorDb);
-  final range = m.valueRange;
+  final g = m.displayGrid!;
+  final f = signalFloor(g, m.property == PulseProperty.snr ? floorDb : null);
+  final range = m.displayRange;
   final rgba = Uint8List(g.nx * g.ny * 4);
   for (var r = 0; r < g.ny; r++) {
     final row = g.ny - 1 - r; // image rows run north to south
@@ -87,7 +90,7 @@ const strongestColor = Color(0xFFE11D48);
 
 /// The surface under everything else of the flight.
 List<Widget> surfaceLayers(SignalMap m, Uint8List png) {
-  final g = m.grid!;
+  final g = m.displayGrid!;
   final half = g.res / 2;
   return [
     OverlayImageLayer(
