@@ -9,6 +9,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../logs/bearing_layers.dart' show InfoCard;
 import '../../localization/coordinate_projection.dart' show GeoPoint;
@@ -24,7 +25,43 @@ class SignalMapSetting {
     this.show = false,
     this.floorDb = defaultFloorDb,
     this.cruiseBandM = 5.0,
+    this.smooth = defaultSmooth,
+    this.gridResM,
   });
+
+  /// The settings menu (Michael, 2026-12-19: not a hard need, behind a
+  /// settings menu): the moving mean in pulses (0 or 1 for none), and a
+  /// grid spacing in metres in place of the rule (null for the rule). The
+  /// Python's smooth and grid_res; defaults unchanged.
+  final int smooth;
+  final double? gridResM;
+
+  static const _smoothKey = 'map_smooth', _gridKey = 'map_grid_res';
+
+  /// The settings menu's two values, kept between runs.
+  static Future<SignalMapSetting> load() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      return SignalMapSetting(
+        smooth: p.getInt(_smoothKey) ?? defaultSmooth,
+        gridResM: p.getDouble(_gridKey),
+      );
+    } catch (_) {
+      return const SignalMapSetting();
+    }
+  }
+
+  Future<void> saveMenu() async {
+    try {
+      final p = await SharedPreferences.getInstance();
+      await p.setInt(_smoothKey, smooth);
+      if (gridResM == null) {
+        await p.remove(_gridKey);
+      } else {
+        await p.setDouble(_gridKey, gridResM!);
+      }
+    } catch (_) {}
+  }
 
   /// Off until somebody turns it on.
   final bool show;
@@ -35,20 +72,111 @@ class SignalMapSetting {
   /// Cruise only's band around the median altitude, metres either side.
   final double cruiseBandM;
 
-  SignalMapSetting copyWith({bool? show, double? floorDb, double? cruiseBandM}) =>
+  SignalMapSetting copyWith({
+    bool? show,
+    double? floorDb,
+    double? cruiseBandM,
+    int? smooth,
+    double? gridResM,
+    bool ruleSpacing = false,
+  }) =>
       SignalMapSetting(
         show: show ?? this.show,
         floorDb: floorDb ?? this.floorDb,
         cruiseBandM: cruiseBandM ?? this.cruiseBandM,
+        smooth: smooth ?? this.smooth,
+        gridResM: ruleSpacing ? null : gridResM ?? this.gridResM,
       );
 }
 
 /// The signal map for [view], computed off the UI thread.
-Future<SignalMap> computeSignalMap(FlightView view) {
+Future<SignalMap> computeSignalMap(FlightView view,
+    [SignalMapSetting setting = const SignalMapSetting()]) {
   final records = view.flight.read.pythonRecords;
   final sel = view.selection;
   final property = view.colorBy;
-  return Isolate.run(() => buildSignalMap(records, sel, property: property));
+  final smooth = setting.smooth, gridRes = setting.gridResM;
+  return Isolate.run(() => buildSignalMap(records, sel,
+      property: property, smooth: smooth, gridRes: gridRes));
+}
+
+/// The settings menu: smoothing and grid spacing. Returns the new setting,
+/// or null when nothing changed.
+Future<SignalMapSetting?> showMapSettings(BuildContext context, SignalMapSetting s) {
+  var smooth = s.smooth;
+  double? grid = s.gridResM;
+  return showDialog<SignalMapSetting>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, set) {
+        final small = Theme.of(context).textTheme.bodySmall;
+        return AlertDialog(
+          key: const ValueKey('map-settings'),
+          title: const Text('Signal map settings'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Smoothing: ${smooth <= 1 ? 'none' : '$smooth pulses'}'),
+              Slider(
+                key: const ValueKey('map-settings-smooth'),
+                min: 0,
+                max: 10,
+                divisions: 10,
+                value: smooth.toDouble(),
+                onChanged: (x) => set(() => smooth = x.round()),
+              ),
+              Text('A moving mean of the signal strength along the flight, as '
+                  'the old plotter\'s Smoothing. Default 6.', style: small),
+              const SizedBox(height: 12),
+              Row(children: [
+                const Expanded(child: Text('Grid spacing from the flight')),
+                Switch(
+                  key: const ValueKey('map-settings-rule'),
+                  value: grid == null,
+                  onChanged: (x) => set(() => grid = x ? null : 5),
+                ),
+              ]),
+              if (grid != null) ...[
+                Text('Grid spacing: ${grid!.round()} m'),
+                Slider(
+                  key: const ValueKey('map-settings-grid'),
+                  min: 1,
+                  max: 50,
+                  divisions: 49,
+                  value: grid!.clamp(1, 50),
+                  onChanged: (x) => set(() => grid = x.roundToDouble()),
+                ),
+              ],
+              Text('From the flight: half the distance between pulses, kept '
+                  'between 60 and 300 cells across (the default).',
+                  style: small),
+            ],
+          ),
+          actions: [
+            TextButton(
+              key: const ValueKey('map-settings-defaults'),
+              onPressed: () => set(() {
+                smooth = defaultSmooth;
+                grid = null;
+              }),
+              child: const Text('Defaults'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              key: const ValueKey('map-settings-done'),
+              onPressed: () => Navigator.of(context).pop(
+                  s.copyWith(smooth: smooth, gridResM: grid, ruleSpacing: grid == null)),
+              child: const Text('Done'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 /// [surfacePng] off the UI thread. Top level, so the closure sent to the
@@ -392,6 +520,18 @@ class _SignalPanelState extends State<SignalPanel> {
             style: theme.textTheme.bodyMedium,
             overflow: TextOverflow.ellipsis,
           ),
+        ),
+        IconButton(
+          key: const ValueKey('signal-panel-settings'),
+          tooltip: 'Smoothing and grid spacing',
+          icon: const Icon(Icons.settings_outlined),
+          onPressed: () async {
+            final n = await showMapSettings(context, s);
+            if (n != null) {
+              await n.saveMenu();
+              widget.onSetting(n);
+            }
+          },
         ),
         Switch(
           key: const ValueKey('signal-map-show'),

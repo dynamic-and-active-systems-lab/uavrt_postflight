@@ -153,7 +153,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
     }
     var m = _signal;
     if (!floorOnly || m == null) {
-      m = await computeSignalMap(f);
+      m = await computeSignalMap(f, _signalSetting);
       if (!mounted || run != _signalRun) return;
     }
     final floorDb = _signalSetting.floorDb;
@@ -184,7 +184,9 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
           if (!live) _updateSignal();
         },
         onSetting: (s) {
-          final floorOnly = s.show == _signalSetting.show;
+          final floorOnly = s.show == _signalSetting.show &&
+              s.smooth == _signalSetting.smooth &&
+              s.gridResM == _signalSetting.gridResM;
           setState(() => _signalSetting = s);
           _updateSignal(floorOnly: floorOnly);
         },
@@ -198,7 +200,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
     if (f == null) return null;
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final map = _signal ?? await computeSignalMap(f);
+      final map = _signal ?? await computeSignalMap(f, _signalSetting);
       final bearings = _layers.bearings
           ? [
               for (final b in drawableBearings(f.bearings, f.tag))
@@ -257,6 +259,12 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
     // back to the front, so the flight just landed is waiting in Flights.
     WidgetsBinding.instance.addObserver(this);
     LogRootSync.instance.sync();
+    SignalMapSetting.load().then((m) {
+      if (mounted) {
+        setState(() => _signalSetting =
+            _signalSetting.copyWith(smooth: m.smooth, gridResM: m.gridResM, ruleSpacing: m.gridResM == null));
+      }
+    });
   }
 
   @override

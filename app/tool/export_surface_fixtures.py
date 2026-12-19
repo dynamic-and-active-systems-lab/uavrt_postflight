@@ -119,6 +119,13 @@ def make_cases():
                        alt_range=(60.0, 60.0))))
     cases.append(("one_lobe_altitude_only", "one_lobe", rows,
                   dict(tag_id=42, alt_range=(20.0, 60.0))))
+    # The settings menu's smoothing and grid spacing (fieldreview.review's
+    # smooth and grid_res).
+    cases.append(("one_lobe_smooth1", "one_lobe", rows, dict(tag_id=42, smooth=1)))
+    cases.append(("one_lobe_smooth3_grid8", "one_lobe", rows,
+                  dict(tag_id=42, smooth=3, grid_res=8.0)))
+    cases.append(("one_lobe_smooth10_grid2", "one_lobe", rows,
+                  dict(tag_id=42, smooth=10, grid_res=2.0)))
     cases.append(("one_lobe_all_pulses", "one_lobe", rows,
                   dict(tag_id=42, confirmed_only=False)))
 

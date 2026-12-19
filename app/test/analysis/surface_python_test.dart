@@ -43,7 +43,7 @@ void main() {
       .toList()
     ..sort();
 
-  test('there are cases', () => expect(cases.length, 8));
+  test('there are cases', () => expect(cases.length, 11));
 
   for (final path in cases) {
     final name = path.split('/').last.replaceAll('.expected.json', '');
@@ -51,7 +51,11 @@ void main() {
       final e = jsonDecode(File(path).readAsStringSync()) as Map<String, Object?>;
       final read = PulseLogReader.readBytes(
           File('$_dir/${e['log']}').readAsBytesSync());
-      final map = buildSignalMap(read.pythonRecords, selectionFrom(e));
+      final review = e['review']! as Map<String, Object?>;
+      final smooth = (review['smooth'] as num?)?.toInt() ?? defaultSmooth;
+      final gridRes = (review['grid_res'] as num?)?.toDouble();
+      final map = buildSignalMap(read.pythonRecords, selectionFrom(e),
+          smooth: smooth, gridRes: gridRes);
 
       expect(map.selected, (e['selected']! as List).cast<int>());
       final home = (e['home']! as List).cast<num>();
@@ -63,7 +67,8 @@ void main() {
       expect(g.nx, eg['nx']);
       expect(g.ny, eg['ny']);
       expect(g.res, closeTo(_n(eg['res_m']), 1e-9));
-      expect(map.rule.rule, eg['rule']);
+      if (gridRes == null) expect(map.rule.rule, eg['rule']);
+      expect(map.rule.res, closeTo(_n(eg['rule_m']), 1e-9));
       expect(map.rule.stepM, closeTo(_n(eg['step_m']), 1e-9));
       expect(g.xs.first, closeTo(_n(eg['x0']), 1e-9));
       expect(g.ys.first, closeTo(_n(eg['y0']), 1e-9));
@@ -116,7 +121,8 @@ void main() {
         ('altitude', PulseProperty.altitude),
       ]) {
         final want = props[key] as Map<String, Object?>?;
-        final got = buildSignalMap(read.pythonRecords, selectionFrom(e), property: p)
+        final got = buildSignalMap(read.pythonRecords, selectionFrom(e),
+                property: p, smooth: smooth, gridRes: gridRes)
             .propertyGrid;
         expect(got == null, want == null, reason: '$key surface');
         if (want == null) continue;

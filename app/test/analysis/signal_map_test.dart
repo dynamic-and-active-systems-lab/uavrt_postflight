@@ -137,6 +137,21 @@ void main() {
     expect(find.byKey(const ValueKey('signal-surface')), findsOneWidget);
     expect(find.byKey(const ValueKey('strongest-signal')), findsOneWidget);
 
+    // The settings menu: a fixed 5 m grid instead of the rule, kept.
+    await tester.tap(find.byKey(const ValueKey('signal-panel-settings')));
+    await tester.pumpAndSettle();
+    expect(find.text('Smoothing: 6 pulses'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('map-settings-rule')));
+    await tester.pump();
+    expect(find.text('Grid spacing: 5 m'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('map-settings-done')));
+    await tester.pumpAndSettle();
+    await settle();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getDouble('map_grid_res'), 5);
+    expect(prefs.getInt('map_smooth'), 6);
+    expect(find.byKey(const ValueKey('signal-surface')), findsOneWidget);
+
     expect(find.byKey(const ValueKey('snr-range')), findsOneWidget);
     expect(find.textContaining('removes pulses'), findsWidgets);
 
