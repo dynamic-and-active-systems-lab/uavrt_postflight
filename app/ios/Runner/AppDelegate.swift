@@ -32,6 +32,10 @@ enum PickedFolder {
   static func register(messenger: FlutterBinaryMessenger) {
     let channel = FlutterMethodChannel(name: channelName, binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
+      if call.method == "bookmark" || call.method == "resolve" {
+        bookmarks(call, result)
+        return
+      }
       guard call.method == "copyLogs",
             let args = call.arguments as? [String: Any],
             let text = args["uri"] as? String,
@@ -49,6 +53,41 @@ enum PickedFolder {
           }
         }
       }
+    }
+  }
+
+  static var open: [URL] = []
+
+  /// The log folder, kept between launches (lib/features/logs/log_root.dart):
+  /// `bookmark` makes a bookmark of the picked folder; `resolve` opens it
+  /// again and keeps access for the app's lifetime.
+  static func bookmarks(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
+    let args = call.arguments as? [String: Any] ?? [:]
+    do {
+      if call.method == "bookmark" {
+        guard let text = args["uri"] as? String, let url = URL(string: text) else {
+          result(FlutterError(code: "bad_args", message: "no uri", details: nil))
+          return
+        }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        result(data.base64EncodedString())
+      } else {
+        guard let b = args["bookmark"] as? String, let data = Data(base64Encoded: b) else {
+          result(FlutterError(code: "bad_args", message: "no bookmark", details: nil))
+          return
+        }
+        var stale = false
+        let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil,
+                          bookmarkDataIsStale: &stale)
+        if !open.contains(url) {
+          if url.startAccessingSecurityScopedResource() { open.append(url) }
+        }
+        result(url.path)
+      }
+    } catch {
+      result(FlutterError(code: "bookmark_failed", message: "\(error)", details: nil))
     }
   }
 

@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -55,7 +54,8 @@ class DeviceLogSources extends LogSources {
   final bool _android;
   final bool _ios;
 
-  @visibleForTesting
+  /// The app's channel to its native folder code (MainActivity.kt,
+  /// AppDelegate.swift, MainFlutterWindow.swift).
   static const pickedFolderChannel =
       MethodChannel('edu.nau.uavrt_field_review/picked_folder');
 

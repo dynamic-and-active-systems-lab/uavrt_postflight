@@ -17,6 +17,7 @@ import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
 import '../../logs/pulse_log_reader.dart';
 import '../../logs/known_tag.dart';
+import '../../logs/log_root.dart';
 import '../../../terrain/dem_tile_store.dart';
 import '../../logs/rotation_plot.dart';
 import '../../logs/tlog_reader.dart';
@@ -72,7 +73,7 @@ class FieldMapScreen extends StatefulWidget {
   State<FieldMapScreen> createState() => _FieldMapScreenState();
 }
 
-class _FieldMapScreenState extends State<FieldMapScreen> {
+class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObserver {
   final _mapController = MapController();
   TileCategory _category = TileCategory.satellite;
   double _rotation = 0;
@@ -252,6 +253,15 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
   void initState() {
     super.initState();
     _location.addListener(_locationChanged);
+    // New flights from the log folder: at start and whenever the app comes
+    // back to the front, so the flight just landed is waiting in Flights.
+    WidgetsBinding.instance.addObserver(this);
+    LogRootSync.instance.sync();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) LogRootSync.instance.sync();
   }
 
   void _locationChanged() {
@@ -282,6 +292,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _location.removeListener(_locationChanged);
     _mapController.dispose();
     super.dispose();

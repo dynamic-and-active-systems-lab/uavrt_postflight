@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'flight_folder.dart';
+import 'log_root.dart';
 import 'log_sources.dart';
 import 'pulse_log_reader.dart';
 
@@ -22,27 +26,143 @@ class OpenedFlight {
 /// of `ListTile`s, and the screen's one main action as a full-width green
 /// button at the bottom.
 class FlightsScreen extends StatefulWidget {
-  const FlightsScreen({super.key, this.library, this.sources});
+  const FlightsScreen({super.key, this.library, this.sources, this.sync});
 
   /// Replaced only by tests.
   final FlightLibrary? library;
   final LogSources? sources;
+  final LogRootSync? sync;
+
+  /// How often the log folder is checked while this list is open.
+  static Duration pollEvery = const Duration(seconds: 10);
 
   @override
   State<FlightsScreen> createState() => _FlightsScreenState();
 }
 
-class _FlightsScreenState extends State<FlightsScreen> {
+/// How the Flights list is ordered (Michael, 2026-12-19: newest first by
+/// default, the newest flight at the top).
+enum FlightSort {
+  newest('Newest first'),
+  oldest('Oldest first'),
+  byName('By name'),
+  pulses('Most pulses');
+
+  const FlightSort(this.label);
+  final String label;
+
+  static const _key = 'flights_sort';
+
+  static Future<FlightSort> load() async {
+    try {
+      final v = (await SharedPreferences.getInstance()).getString(_key);
+      return FlightSort.values.firstWhere((s) => s.name == v, orElse: () => newest);
+    } catch (_) {
+      return newest;
+    }
+  }
+
+  Future<void> save() async {
+    try {
+      await (await SharedPreferences.getInstance()).setString(_key, name);
+    } catch (_) {}
+  }
+
+  /// [flights] in this order. Folders without a time from their name go
+  /// last in either time order.
+  List<(FlightFolder, List<PulseLogSummary>)> apply(
+      List<(FlightFolder, List<PulseLogSummary>)> flights) {
+    int pulseCount((FlightFolder, List<PulseLogSummary>) f) => f.$2.fold(
+        0, (a, l) => a + (l.read?.records.length ?? 0));
+    int byTime(FlightFolder a, FlightFolder b, int sign) {
+      final ta = a.folderTime, tb = b.folderTime;
+      if (ta != null && tb != null) return sign * ta.compareTo(tb);
+      if (ta != null) return -1;
+      if (tb != null) return 1;
+      return a.name.compareTo(b.name);
+    }
+
+    final out = [...flights];
+    switch (this) {
+      case newest:
+        out.sort((a, b) => byTime(a.$1, b.$1, -1));
+      case oldest:
+        out.sort((a, b) => byTime(a.$1, b.$1, 1));
+      case byName:
+        out.sort((a, b) => a.$1.name.compareTo(b.$1.name));
+      case pulses:
+        out.sort((a, b) {
+          final c = pulseCount(b).compareTo(pulseCount(a));
+          return c != 0 ? c : byTime(a.$1, b.$1, -1);
+        });
+    }
+    return out;
+  }
+}
+
+class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserver {
   late final FlightLibrary _library = widget.library ?? FlightLibrary();
   late final LogSources _sources = widget.sources ?? LogSources.instance;
+  late final LogRootSync _sync = widget.sync ?? LogRootSync.instance;
 
   List<(FlightFolder, List<PulseLogSummary>)>? _flights;
   bool _busy = false;
+  FlightSort _sort = FlightSort.newest;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _sync.addListener(_synced);
+    FlightSort.load().then((s) {
+      if (mounted) setState(() => _sort = s);
+    });
     _load();
+    _refresh();
+    _startPolling();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _sync.removeListener(_synced);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Checks the log folder while the list is open and the app in front.
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(FlightsScreen.pollEvery, (_) => _refresh());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refresh();
+      _startPolling();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _poll?.cancel();
+    }
+  }
+
+  var _lastSyncedAt = DateTime(0);
+  void _synced() {
+    if (!mounted) return;
+    final t = _sync.lastChecked;
+    if (t != null && t.isAfter(_lastSyncedAt)) {
+      _lastSyncedAt = t;
+      _load();
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_sync.root == null && _sync.loaded) return;
+    await _sync.sync();
   }
 
   Future<void> _load() async {
@@ -52,6 +172,47 @@ class _FlightsScreenState extends State<FlightsScreen> {
         (f, [for (final log in f.pulseLogs) PulseLogSummary.of(log)]),
     ];
     if (mounted) setState(() => _flights = out);
+  }
+
+  Future<void> _setLogFolder() async {
+    final LogRoot? r;
+    try {
+      r = await LogRootAccess.instance.pick();
+    } on PlatformException catch (e) {
+      _say('The folder could not be kept: ${e.message ?? e.code}.');
+      return;
+    }
+    if (r == null) return;
+    await _sync.setRoot(r);
+    await _load();
+  }
+
+  Future<void> _useRemovableDrive() async {
+    if (!await _sources.allFilesAccess(ask: true)) {
+      _say('The app needs "All files access" to read TagTracker\'s folder on '
+          'the removable drive.');
+      return;
+    }
+    final logs = await _sources.removableDriveLogs();
+    if (logs == null) {
+      _say('No TagTracker/Logs folder on a removable drive.');
+      return;
+    }
+    await _sync.setRoot(LogRootAccess.instance.removableDrive(logs));
+    await _load();
+  }
+
+  /// The newest flight's newest readable pulse log.
+  OpenedFlight? get _newest {
+    final all = FlightSort.newest.apply(_flights ?? const []);
+    for (final (folder, logs) in all) {
+      final ok = [
+        for (final l in logs)
+          if (l.read != null && l.read!.records.isNotEmpty) l,
+      ];
+      if (ok.isNotEmpty) return OpenedFlight(folder: folder, log: ok.last);
+    }
+    return null;
   }
 
   Future<void> _copyIn(List<Directory> found, {required String from}) async {
@@ -148,12 +309,57 @@ class _FlightsScreenState extends State<FlightsScreen> {
   Widget build(BuildContext context) {
     final flights = _flights;
     return Scaffold(
-      appBar: AppBar(title: const Text('Flights')),
+      appBar: AppBar(
+        title: const Text('Flights'),
+        actions: [
+          PopupMenuButton<FlightSort>(
+            key: const ValueKey('flights-sort'),
+            tooltip: 'Sort',
+            icon: const Icon(Icons.sort),
+            initialValue: _sort,
+            onSelected: (s) {
+              setState(() => _sort = s);
+              s.save();
+            },
+            itemBuilder: (context) => [
+              for (final s in FlightSort.values)
+                CheckedPopupMenuItem(
+                  key: ValueKey('flights-sort-${s.name}'),
+                  value: s,
+                  checked: s == _sort,
+                  child: Text(s.label),
+                ),
+            ],
+          ),
+        ],
+      ),
       body: flights == null
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : RefreshIndicator(
+              onRefresh: _refresh,
+              child: ListView(
               key: const ValueKey('flights-list'),
+              physics: const AlwaysScrollableScrollPhysics(),
               children: [
+                _LogFolderTile(
+                  sync: _sync,
+                  onChange: _busy ? null : _setLogFolder,
+                  onRemovableDrive: Platform.isAndroid && !_busy ? _useRemovableDrive : null,
+                ),
+                if (_newest != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    child: SizedBox(
+                      height: 46,
+                      child: FilledButton.icon(
+                        key: const ValueKey('flights-open-newest'),
+                        icon: const Icon(Icons.flight_land),
+                        label: Text('Open newest flight · '
+                            '${_newest!.folder.folderTime == null ? _newest!.folder.name : formatLocal(_newest!.folder.folderTime!)}'),
+                        onPressed: () => Navigator.of(context).pop(_newest),
+                      ),
+                    ),
+                  ),
                 if (Platform.isAndroid)
                   ListTile(
                     key: const ValueKey('flights-removable-drive'),
@@ -170,9 +376,10 @@ class _FlightsScreenState extends State<FlightsScreen> {
                         'logs: a TagTracker-Session folder, a folder of them, '
                         'or any folder holding Pulse- files.'),
                   ),
-                for (final (folder, logs) in flights) ...[
+                for (final (folder, logs) in _sort.apply(flights)) ...[
                   _FolderHeader(
                     folder: folder,
+                    isNew: _sync.fresh.contains(folder.name),
                     onDelete: _busy ? null : () => _delete(folder),
                   ),
                   if (logs.isEmpty)
@@ -190,6 +397,7 @@ class _FlightsScreenState extends State<FlightsScreen> {
                     ),
                 ],
               ],
+            ),
             ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -212,11 +420,62 @@ class _FlightsScreenState extends State<FlightsScreen> {
   }
 }
 
+class _LogFolderTile extends StatelessWidget {
+  const _LogFolderTile({required this.sync, this.onChange, this.onRemovableDrive});
+
+  final LogRootSync sync;
+  final VoidCallback? onChange;
+  final VoidCallback? onRemovableDrive;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = sync.root;
+    final t = sync.lastChecked;
+    final muted = TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant);
+    return ListTile(
+      key: const ValueKey('flights-log-folder'),
+      leading: Icon(sync.problem == null ? Icons.folder_special_outlined : Icons.error_outline),
+      title: Text(r == null ? 'No log folder set' : 'Log folder: ${r.label}'),
+      subtitle: Text(
+        r == null
+            ? 'Set TagTracker\'s log folder once; new flights then come in by '
+                'themselves when the app opens and while this list is open.'
+            : sync.problem ??
+                (sync.syncing
+                    ? 'Checking for new flights…'
+                    : t == null
+                        ? 'New flights come in by themselves.'
+                        : 'Checked ${formatClock(t)}; checks every '
+                            '${FlightsScreen.pollEvery.inSeconds} s while open.'),
+        style: sync.problem == null ? muted : TextStyle(color: Theme.of(context).colorScheme.error),
+      ),
+      trailing: Wrap(
+        spacing: 4,
+        children: [
+          if (onRemovableDrive != null)
+            IconButton(
+              key: const ValueKey('flights-log-folder-drive'),
+              tooltip: 'Use the removable drive\'s TagTracker/Logs',
+              icon: const Icon(Icons.sd_card_outlined),
+              onPressed: onRemovableDrive,
+            ),
+          TextButton(
+            key: const ValueKey('flights-log-folder-change'),
+            onPressed: onChange,
+            child: Text(r == null ? 'Set' : 'Change'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FolderHeader extends StatelessWidget {
-  const _FolderHeader({required this.folder, required this.onDelete});
+  const _FolderHeader({required this.folder, required this.onDelete, this.isNew = false});
 
   final FlightFolder folder;
   final VoidCallback? onDelete;
+  final bool isNew;
 
   @override
   Widget build(BuildContext context) {
@@ -225,7 +484,25 @@ class _FolderHeader extends StatelessWidget {
     return ListTile(
       key: ValueKey('flights-folder-${folder.name}'),
       leading: const Icon(Icons.folder_outlined),
-      title: Text(t == null ? folder.name : formatLocal(t)),
+      title: Row(children: [
+        Flexible(child: Text(t == null ? folder.name : formatLocal(t))),
+        if (isNew) ...[
+          const SizedBox(width: 8),
+          Container(
+            key: ValueKey('flights-new-${folder.name}'),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Text('NEW',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    color: Theme.of(context).colorScheme.onPrimary)),
+          ),
+        ],
+      ]),
       subtitle: Text([
         if (t != null) folder.name,
         '${folder.pulseLogs.length} pulse log${folder.pulseLogs.length == 1 ? '' : 's'}'

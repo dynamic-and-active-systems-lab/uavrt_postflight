@@ -157,7 +157,7 @@ class FlightLibrary {
   Future<Directory> root() async {
     final base = baseDirectory ?? await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/flights');
-    await dir.create(recursive: true);
+    dir.createSync(recursive: true);
     return dir;
   }
 
@@ -191,28 +191,98 @@ class FlightLibrary {
   }
 
   /// Copies [source] in. A folder copied before from the same place is
-  /// copied over (new files added, changed ones replaced); a different
-  /// folder with the same name gets a number after its name.
-  Future<FlightFolder> import(Directory source) async {
-    final r = await root();
+  /// brought up to date: only files that are new, or whose size or
+  /// modification time changed since the last copy (a pulse log still being
+  /// written, the telemetry log TagTracker adds at disconnect), are copied.
+  /// A different folder with the same name gets a number after its name.
+  Future<FlightFolder> import(Directory source) async =>
+      (await importChanges(source)).folder;
+
+  /// [import], saying whether the folder is new to the app and how many
+  /// files were copied.
+  Future<({FlightFolder folder, bool isNew, int copied})> importChanges(
+          Directory source) async =>
+      importChangesInto(source, await root());
+
+  /// [importChanges] into the flights folder [root], with plain blocking
+  /// file calls, so it can run on another isolate (LogRootSync).
+  static ({FlightFolder folder, bool isNew, int copied}) importChangesInto(
+      Directory source, Directory root) {
     final name = _basename(source.path);
-    var dest = Directory('${r.path}/$name');
+    var dest = Directory('${root.path}/$name');
     var n = 2;
     while (dest.existsSync() && _sourceOf(dest) != source.absolute.path) {
-      dest = Directory('${r.path}/$name ($n)');
+      dest = Directory('${root.path}/$name ($n)');
       n++;
     }
-    await dest.create(recursive: true);
+    final isNew = !dest.existsSync();
+    dest.createSync(recursive: true);
+    final before = _filesOf(dest);
+    final after = <String, List<int>>{};
+    var copied = 0;
     for (final f in source.listSync().whereType<File>()) {
       final lower = f.path.toLowerCase();
       if (!_copied.any(lower.endsWith)) continue;
-      await f.copy('${dest.path}/${_basename(f.path)}');
+      final fileName = _basename(f.path);
+      final st = f.statSync();
+      final stamp = [st.size, st.modified.millisecondsSinceEpoch];
+      after[fileName] = stamp;
+      final had = before[fileName];
+      final target = File('${dest.path}/$fileName');
+      if (had != null &&
+          had.length == 2 &&
+          had[0] == stamp[0] &&
+          had[1] == stamp[1] &&
+          target.existsSync()) {
+        continue;
+      }
+      f.copySync(target.path);
+      copied++;
     }
-    await File('${dest.path}/$sourceFile').writeAsString(jsonEncode({
-      'source_path': source.absolute.path,
-      'copied_at': DateTime.now().toUtc().toIso8601String(),
-    }));
-    return FlightFolder(dest);
+    if (isNew || copied > 0 || before.length != after.length) {
+      File('${dest.path}/$sourceFile').writeAsStringSync(jsonEncode({
+        'source_path': source.absolute.path,
+        'copied_at': DateTime.now().toUtc().toIso8601String(),
+        'files': after,
+      }));
+    }
+    return (folder: FlightFolder(dest), isNew: isNew, copied: copied);
+  }
+
+  /// Every log folder under [logRoot] brought up to date: the names of the
+  /// folders new to the app and of those that changed.
+  Future<({List<String> added, List<String> updated})> sync(Directory logRoot) async =>
+      syncInto(logRoot, await root());
+
+  /// [sync] into the flights folder [root], blocking calls only.
+  static ({List<String> added, List<String> updated}) syncInto(
+      Directory logRoot, Directory root) {
+    final added = <String>[], updated = <String>[];
+    for (final d in findLogFolders(logRoot)) {
+      final r = importChangesInto(d, root);
+      if (r.isNew) {
+        added.add(r.folder.name);
+      } else if (r.copied > 0) {
+        updated.add(r.folder.name);
+      }
+    }
+    return (added: added, updated: updated);
+  }
+
+  /// What the last copy recorded: file name -> [size, modified ms].
+  static Map<String, List<int>> _filesOf(Directory dest) {
+    final f = File('${dest.path}/$sourceFile');
+    if (!f.existsSync()) return {};
+    try {
+      final files = (jsonDecode(f.readAsStringSync()) as Map)['files'];
+      if (files is! Map) return {};
+      return {
+        for (final e in files.entries)
+          '${e.key}': [for (final v in e.value as List) (v as num).toInt()],
+      };
+    } catch (_) {
+      return {};
+    }
   }
 
   static String? _sourceOf(Directory dest) {
