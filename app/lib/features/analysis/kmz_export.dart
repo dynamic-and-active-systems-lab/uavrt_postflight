@@ -14,6 +14,8 @@ KmzContent signalMapKmzContent({
   required SignalMap map,
   double? floorDb,
   List<(double, double)> track = const [],
+  List<double>? trackAlts,
+  double? takeoffElevation,
   List<KmlLine> bearings = const [],
   (double, double)? estimate,
   bool slopeBearing = false,
@@ -47,7 +49,8 @@ KmzContent signalMapKmzContent({
   };
   return KmzContent(
     name: name,
-    description: 'Tag $tag, ${p == PulseProperty.snr ? 'signal strength' : p.label.toLowerCase()}',
+    description: 'Tag $tag, ${p == PulseProperty.snr ? 'signal strength' : p.label.toLowerCase()}'
+        '${takeoffElevation == null ? '; no saved terrain at takeoff, so the pulses are on the ground' : '; altitudes are ${takeoffElevation.toStringAsFixed(1)} m (terrain at takeoff) + height above launch'}',
     valueName: valueName,
     gridLats: lats,
     gridLons: lons,
@@ -56,6 +59,12 @@ KmzContent signalMapKmzContent({
     pointLon: [for (final p in pts) p.lon],
     pointValue: [for (final r in pts) p.of(r, t0)],
     pointFolderName: 'Pulses (tag $tag)',
+    // As python/pulseplotter.py: alt_abs = alt_rel + the takeoff elevation,
+    // absolute; without terrain, on the ground (kmzwrite's default).
+    pointAlt: takeoffElevation == null
+        ? null
+        : [for (final r in pts) r.altRel + takeoffElevation],
+    pointAltitudeMode: takeoffElevation == null ? 'clampToGround' : 'absolute',
     markerLat: [for (final p in map.peaks) p.lat],
     markerLon: [for (final p in map.peaks) p.lon],
     markerNames: [
@@ -64,6 +73,10 @@ KmzContent signalMapKmzContent({
     ],
     markerFolderName: 'Signal peaks',
     track: track,
+    trackAlt: takeoffElevation == null || trackAlts == null
+        ? null
+        : [for (final a in trackAlts) a + takeoffElevation],
+    trackAltitudeMode: 'absolute',
     bearings: bearings,
     estimate: estimate,
     knownTag: knownTag,

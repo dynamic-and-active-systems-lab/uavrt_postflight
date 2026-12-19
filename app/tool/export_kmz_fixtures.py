@@ -44,6 +44,10 @@ CASES = [
     ("on_edge_no_floor", "on_edge.csv", 5, None),
 ]
 
+# With terrain at takeoff: python/pulseplotter.py's alt_abs = alt_rel +
+# elevation, written absolute. 2100.5 m is made up (Flagstaff is ~2100 m).
+TAKEOFF_CASE = ("one_lobe_takeoff_2100_5", "one_lobe.csv", 42, 10.0, 2100.5)
+
 
 def write_turbo():
     lut = colormaps["turbo"](np.arange(256))[:, :3]
@@ -68,7 +72,7 @@ def pixels(png):
 def main():
     write_turbo()
     os.makedirs(OUT, exist_ok=True)
-    for name, log, tag, floor in CASES:
+    for name, log, tag, floor, elev in [c + (None,) for c in CASES] + [TAKEOFF_CASE]:
         table, _ = read_pulse_table(os.path.join(SURFACE, log))
         r = fieldreview.review(table, tag_id=tag, trim=False, floor_db=floor)
         a = r["arrays"]
@@ -82,15 +86,22 @@ def main():
             kmzwrite(path, grid_lat=a["grid_lat"], grid_lon=a["grid_lon"], grid_value=grid,
                      point_lat=a["sel_geo"][ok, 0], point_lon=a["sel_geo"][ok, 1],
                      point_value=snr[ok],
+                     **({} if elev is None else dict(
+                         point_alt=a["sel_alt"][ok] + elev,
+                         point_altitude_mode="absolute")),
                      marker_lat=[p["lat"] for p in r["peaks"]],
                      marker_lon=[p["lon"] for p in r["peaks"]],
                      marker_name=names, marker_folder_name="Signal peaks",
                      point_folder_name="Pulses (tag %d)" % tag,
                      name=os.path.splitext(log)[0],
-                     description="Tag %d, signal strength" % tag,
+                     description="Tag %d, signal strength; %s" % (tag,
+                         "no saved terrain at takeoff, so the pulses are on the ground"
+                         if elev is None else
+                         "altitudes are %.1f m (terrain at takeoff) + height above launch"
+                         % elev),
                      value_name="SNR (dB)")
             with zipfile.ZipFile(path) as z:
-                out = {"log": log, "tag": tag, "floor_db": floor,
+                out = {"log": log, "tag": tag, "floor_db": floor, "takeoff_m": elev,
                        "kml": z.read("doc.kml").decode(),
                        "surface": pixels(z.read("files/surface.png")),
                        "dot": pixels(z.read("files/dot.png")),

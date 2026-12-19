@@ -17,6 +17,7 @@ import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
 import '../../logs/pulse_log_reader.dart';
 import '../../logs/known_tag.dart';
+import '../../../terrain/dem_tile_store.dart';
 import '../../logs/rotation_plot.dart';
 import '../../logs/tlog_reader.dart';
 import '../../logs/flights_screen.dart';
@@ -214,6 +215,15 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
           : const <KmlLine>[];
       final p = _estimate?.position;
       final name = f.flight.log.file.uri.pathSegments.last.replaceAll('.csv', '');
+      // Terrain at takeoff (the log's first position, the signal map's
+      // origin) from the saved maps' elevation, for absolute altitudes.
+      final home = f.flight.read.pythonRecords.first;
+      double? takeoff;
+      try {
+        takeoff = await DemTileStore().elevationAt(home.lat, home.lon);
+      } catch (_) {
+        takeoff = null;
+      }
       final content = signalMapKmzContent(
         name: name,
         tag: f.tag,
@@ -221,6 +231,8 @@ class _FieldMapScreenState extends State<FieldMapScreen> {
         map: map,
         floorDb: _signalSetting.floorDb,
         track: f.showPath ? [for (final q in f.track) (q.latitude, q.longitude)] : const [],
+        trackAlts: f.trackAlts,
+        takeoffElevation: takeoff,
         bearings: bearings,
         estimate: p == null ? null : (p.latitude, p.longitude),
         slopeBearing: _layers.surfaceSlope,

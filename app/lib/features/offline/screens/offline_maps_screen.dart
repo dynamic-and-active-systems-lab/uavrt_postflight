@@ -12,6 +12,8 @@
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+
+import '../../../terrain/terrain_tile_source.dart' show TerrainTiles;
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as ll;
 
@@ -295,6 +297,40 @@ class _OfflineMapsScreenState extends State<OfflineMapsScreen> {
           bannerKey: ValueKey('offline-tiles-not-loading'),
           padding: EdgeInsets.only(bottom: 8),
         ),
+        // A saved area brings its elevation too (terrarium tiles, as
+        // TriTrack); their sources ask to be credited where the data is
+        // used (TerrainTiles.attributionLines).
+        Align(
+          alignment: Alignment.centerLeft,
+          child: MapGlassPill(
+            child: InkWell(
+              key: const ValueKey('offline-elevation-credits'),
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: const Text('Elevation data'),
+                  content: SingleChildScrollView(
+                    child: Text(
+                      'Saved areas include their terrain, used to put the flight '
+                      'at its true altitude in the Google Earth export. Sources:\n\n'
+                      '${TerrainTiles.attributionLines.join('\n')}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).pop(),
+                      child: const Text('Close'),
+                    ),
+                  ],
+                ),
+              ),
+              child: const Text('Includes terrain · credits',
+                  style: TextStyle(fontSize: 12)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
         if (!mapsConfigured) ...[
           const MapNoticeBanner(
             bannerKey: ValueKey('offline-maps-not-configured'),

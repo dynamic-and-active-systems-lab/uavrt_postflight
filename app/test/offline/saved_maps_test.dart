@@ -8,6 +8,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:latlong2/latlong.dart';
+import 'dart:typed_data';
+
+import 'package:uavrt_field_review/features/analysis/png.dart';
 import 'package:uavrt_field_review/features/map/models/offline_region.dart';
 import 'package:uavrt_field_review/features/map/services/offline_region_store.dart';
 import 'package:uavrt_field_review/features/map/services/tile_cache.dart';
@@ -17,6 +20,7 @@ import 'package:uavrt_field_review/features/map/widgets/base_map_layers.dart';
 import 'package:uavrt_field_review/features/map/widgets/offline_region_actions.dart';
 import 'package:uavrt_field_review/features/offline/screens/offline_maps_screen.dart';
 import 'package:uavrt_field_review/features/offline/widgets/offline_layer_choice.dart';
+import 'package:uavrt_field_review/terrain/dem_tile_store.dart';
 
 /// A tile counter over a set held in memory: TriTrack's tests' approach.
 class MemoryTiles implements TileCounter {
@@ -142,9 +146,24 @@ void main() {
     test('downloads an area, saves the tiles and records the area', () async {
       final manager = DownloadManager();
       addTearDown(manager.dispose);
+      // The area's elevation comes with its tiles: a made-up flat terrain
+      // tile at 2100 m (terrarium: R * 256 + G + B / 256 - 32768).
+      final demDir = Directory.systemTemp.createTempSync('uavrt_dem_');
+      addTearDown(() => demDir.deleteSync(recursive: true));
+      manager.demStore = DemTileStore(baseDirectory: demDir);
+      final flat = Uint8List(256 * 256 * 4);
+      for (var i = 0; i < flat.length; i += 4) {
+        flat.setAll(i, [136, 52, 0, 255]);
+      }
+      final terrain = encodePngRgba(256, 256, flat);
       final asked = <Uri>[];
+      final elevationAsked = <Uri>[];
       manager.debugConfigureForTesting(
         httpClient: MockClient((request) async {
+          if (request.url.host == 's3.amazonaws.com') {
+            elevationAsked.add(request.url);
+            return http.Response.bytes(terrain, 200);
+          }
           asked.add(request.url);
           return http.Response.bytes([1, 2, 3], 200);
         }),
@@ -166,6 +185,9 @@ void main() {
       expect(job.failed, 0);
       expect(job.done, job.total);
       expect(asked.length, job.total);
+      expect(elevationAsked, isNotEmpty);
+      expect(elevationAsked.first.path, startsWith('/elevation-tiles-prod/terrarium/12/'));
+      expect(await manager.demStore.elevationAt(35.15, -111.65), 2100);
       expect(notified, greaterThan(0));
       // The tile asked for is on the disk where the saved map reads it.
       final seg = asked.first.pathSegments; // test_layer/z/x/y.png

@@ -153,6 +153,8 @@ class KmzContent {
     this.pointFolderName = 'Points',
     this.markerFolderName = 'Markers',
     this.track = const [],
+    this.trackAlt,
+    this.trackAltitudeMode = 'clampToGround',
     this.trackName = 'Flight path',
     this.bearings = const [],
     this.estimate,
@@ -177,6 +179,11 @@ class KmzContent {
 
   // The app's additions.
   final List<(double lat, double lon)> track;
+
+  /// Altitude along [track] (metres) for [trackAltitudeMode]; null pins
+  /// it to the ground.
+  final List<double>? trackAlt;
+  final String trackAltitudeMode;
   final String trackName;
   final List<KmlLine> bearings;
   final (double lat, double lon)? estimate;
@@ -344,10 +351,16 @@ class KmzContent {
 
   // ---- the app's additions
   if (k.track.length >= 2) {
-    final coords = k.track.map((p) => '${_f(p.$2, 8)},${_f(p.$1, 8)},0').join(' ');
+    final alts = k.trackAlt;
+    final coords = [
+      for (var i = 0; i < k.track.length; i++)
+        '${_f(k.track[i].$2, 8)},${_f(k.track[i].$1, 8)},'
+            '${alts == null || !alts[i].isFinite ? '0' : _f(alts[i], 2)}',
+    ].join(' ');
+    final mode = alts == null ? 'clampToGround' : _escape(k.trackAltitudeMode);
     b.write('<Folder><name>${_escape(k.trackName)}</name>\n'
         '<Placemark><name>${_escape(k.trackName)}</name><styleUrl>#track</styleUrl>'
-        '<LineString><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode>'
+        '<LineString><tessellate>1</tessellate><altitudeMode>$mode</altitudeMode>'
         '<coordinates>$coords</coordinates></LineString></Placemark>\n</Folder>\n');
   }
   if (k.bearings.isNotEmpty) {

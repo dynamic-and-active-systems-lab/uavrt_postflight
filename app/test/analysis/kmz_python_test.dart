@@ -67,7 +67,7 @@ void main() {
       .toList()
     ..sort();
 
-  test('there are cases', () => expect(cases.length, 3));
+  test('there are cases', () => expect(cases.length, 4));
 
   for (final path in cases) {
     final name = path.split('/').last.replaceAll('.expected.json', '');
@@ -84,6 +84,7 @@ void main() {
         records: read.pythonRecords,
         map: map,
         floorDb: (e['floor_db'] as num?)?.toDouble(),
+        takeoffElevation: (e['takeoff_m'] as num?)?.toDouble(),
       );
       final (kml, files) = buildKml(content);
       final want = e['kml']! as String;

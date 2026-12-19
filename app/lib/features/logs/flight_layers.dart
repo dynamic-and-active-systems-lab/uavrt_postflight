@@ -30,7 +30,12 @@ class TelemetryPath {
     required this.file,
     this.why,
     this.bearings = const [],
+    this.relAlts = const [],
   });
+
+  /// Height above launch at each of [points], metres (PX4's relative
+  /// altitude), for the Google Earth export.
+  final List<double> relAlts;
 
   /// The drone's on-board bearings in the whole telemetry log (the session,
   /// which may hold several flights), from its BEARING_RESULT messages.
@@ -82,6 +87,7 @@ class TelemetryPath {
       }
       return TelemetryPath(
           points: [for (final p in pts) LatLng(p.lat, p.lon)],
+          relAlts: [for (final p in pts) p.relAltM],
           file: name,
           bearings: track.bearings);
     } on FileSystemException catch (e) {
@@ -225,6 +231,11 @@ class FlightView {
   /// the pulse positions joined up.
   List<LatLng> get track =>
       pathIsTelemetry ? telemetry!.points : pulseTrack;
+
+  /// Height above launch along [track], metres.
+  List<double> get trackAlts => pathIsTelemetry
+      ? telemetry!.relAlts
+      : [for (final r in flight.read.records) r.altRel];
 
   /// What the screen says about the path.
   String get pathLabel {

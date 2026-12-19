@@ -2,8 +2,10 @@
 // lib/features/map/providers/download_manager.dart at commit 90967b6 on
 // 2026-12-17; changes: a ChangeNotifier with one shared instance
 // (DownloadManager.instance) and a jobs list, in place of the Riverpod
-// keep-alive provider and its state; map tiles only: removed enqueueDem,
-// _runDem and the elevation store; a failed job's message is the fixed
+// keep-alive provider and its state; no separate elevation job: removed
+// enqueueDem and _runDem, and since 2026-12-19 the tiles job fetches the
+// area's elevation after its tiles (_fillElevation, _runDem's loop); a
+// failed job's message is the fixed
 // sentence TriTrack falls back to, since its describeFailure is tied to its
 // sync code.
 
@@ -18,6 +20,8 @@ import '../services/geo_polygon.dart' show GeoPolygon;
 import '../services/offline_region_store.dart';
 import '../services/offline_tile_downloader.dart';
 import '../services/tile_sources.dart';
+import '../../../terrain/dem_tile_fetcher.dart';
+import '../../../terrain/dem_tile_store.dart';
 
 /// What an app-level download job fetches.
 enum DownloadJobKind { tiles, dem }
@@ -356,7 +360,8 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> _run(DownloadJob job) async {
     _setJob(job.copyWith(status: DownloadJobStatus.running));
     try {
-      // Field review app: map tiles only; there is no elevation download.
+      // Field review app: the map tiles job also fetches the area's
+      // elevation (_fillElevation); there is no separate elevation job.
       await _runTiles(job.id);
     } catch (e) {
       final current = _jobs[job.id];
@@ -400,12 +405,50 @@ class DownloadManager extends ChangeNotifier with WidgetsBindingObserver {
       client: _httpClientOverride,
     );
 
+    // Field review app (2026-12-19, Michael: the terrain should be part of
+    // the maps that get downloaded): the area's elevation follows its map
+    // tiles in the same job, as TriTrack's _runDem fetches it (terrarium
+    // tiles into the elevation store), so the Google Earth export can put
+    // the flight at its true altitude offline. A square that fails is left
+    // for the next download of the area; it does not fail the map tiles.
+    await _fillElevation(jobId);
+
     await _finishJob(
       jobId,
       done: result.completed,
       failed: result.failed,
       total: result.total,
     );
+  }
+
+  /// The elevation store; replaced in tests.
+  DemTileStore demStore = DemTileStore();
+
+  /// TriTrack's _runDem loop, inside the map tiles job.
+  Future<void> _fillElevation(String jobId) async {
+    final job = _jobs[jobId];
+    if (job == null || _shouldStop(jobId)) return;
+    final List<DemTileId> missing;
+    try {
+      missing = await demStore.missingTilesForPolygon(job.polygon);
+    } catch (_) {
+      return; // no elevation store here; the map tiles stand
+    }
+    final cache = TerrainTileCache();
+    for (final id in missing) {
+      if (_shouldStop(jobId)) break;
+      try {
+        final grid = await DemTileFetcher.fetchTile(
+          id,
+          client: _httpClientOverride,
+          isCancelled: () => _shouldStop(jobId),
+          cache: cache,
+        );
+        await demStore.saveTile(id, grid);
+      } catch (_) {
+        // Left for the next download of this area.
+      }
+    }
   }
 
   /// Maps a finished attempt to a terminal state and persists the manifest.
