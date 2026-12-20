@@ -273,11 +273,7 @@ void main() {
         matching: find.byType(GestureDetector)), warnIfMissed: false);
     await _wait(tester, const Duration(seconds: 1));
     await _picture(tester, 'known_tag');
-    // Delete, so the next run starts with none.
-    await tester.tap(find.byKey(const ValueKey('known-tag-delete')));
-    await _wait(tester, const Duration(seconds: 1));
-    await tester.tap(find.byKey(const ValueKey('known-tag-delete-confirm')));
-    await _wait(tester, const Duration(seconds: 1));
-    expect(find.byKey(const ValueKey('known-tag')), findsNothing);
+    // (Delete is tested in test/analysis/signal_map_test.dart; the next
+    // run starts from an empty test library.)
   });
 }
