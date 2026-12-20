@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../bearings/bearing_sets.dart';
+import '../bearings/ticked_bearings.dart';
 import 'flight_folder.dart';
 import 'log_root.dart';
 import 'log_sources.dart';
@@ -34,14 +34,10 @@ class FlightsScreen extends StatefulWidget {
     this.sources,
     this.sync,
     this.current,
-    this.setKeys = const {},
   });
 
   /// The file open on the map, highlighted in the list.
   final String? current;
-
-  /// The active bearing set's bearings (BearingKey ids), marked "in set".
-  final Set<String> setKeys;
 
   /// Replaced only by tests.
   final FlightLibrary? library;
@@ -135,6 +131,7 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
       if (mounted) setState(() => _sort = s);
     });
     _loadExpanded();
+    _loadTicks();
     _load();
     _refresh();
     _startPolling();
@@ -199,6 +196,19 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
 
   /// Each folder's on-board bearings, once the telemetry logs are read.
   Map<String, List<CatalogBearing>> _bearings = const {};
+
+  /// The ticked bearings: the rotations whose bearings the map combines.
+  TickedBearings _ticks = TickedBearings();
+
+  Future<void> _loadTicks() async {
+    final t = await TickedBearingsStore.instance.load();
+    if (mounted) setState(() => _ticks = t);
+  }
+
+  void _tick(CatalogBearing b, bool on) {
+    setState(() => _ticks.set(b, on));
+    TickedBearingsStore.instance.save(_ticks).catchError((_) {});
+  }
 
   /// The bearing whose rotation is [file] in [folder], if any.
   CatalogBearing? _bearingFor(FlightFolder folder, File file) {
@@ -490,6 +500,9 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
                     folder: folder,
                     isNew: _sync.fresh.contains(folder.name),
                     bearings: _bearings[folder.name]?.length,
+                    ticked: (_bearings[folder.name] ?? const <CatalogBearing>[])
+                        .where(_ticks.has)
+                        .length,
                     expanded: _isExpanded(folder, flights),
                     onToggle: () => _toggle(folder, flights),
                     onOpen: () => _openNewestIn(folder, logs),
@@ -503,7 +516,8 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
                       bearing: log.name.startsWith('Rotation-')
                           ? _bearingFor(folder, log.file)
                           : null,
-                      setKeys: widget.setKeys,
+                      ticked: _ticks,
+                      onTick: _tick,
                       onTap: log.read == null || log.read!.records.isEmpty
                           ? null
                           : () => Navigator.of(context).pop(
@@ -611,8 +625,12 @@ class _FolderHeader extends StatelessWidget {
     required this.onToggle,
     required this.onOpen,
     this.bearings,
+    this.ticked = 0,
     this.isNew = false,
   });
+
+  /// How many of its bearings are ticked.
+  final int ticked;
 
   /// Opens the folder's newest pulse log.
   final VoidCallback onOpen;
@@ -668,7 +686,10 @@ class _FolderHeader extends StatelessWidget {
         if (t != null) formatLocal(t),
         '$pulses pulse log${pulses == 1 ? '' : 's'}',
         if (rotations > 0) '$rotations rotation${rotations == 1 ? '' : 's'}',
-        if (bearings != null && bearings! > 0) '$bearings bearing${bearings == 1 ? '' : 's'}',
+        if (bearings != null && bearings! > 0)
+          ticked > 0
+              ? '$ticked of $bearings bearing${bearings == 1 ? '' : 's'} ticked'
+              : '$bearings bearing${bearings == 1 ? '' : 's'}',
       ].join(' · ')),
       trailing: IconButton(
         icon: const Icon(Icons.delete_outline),
@@ -686,14 +707,16 @@ class _LogRow extends StatelessWidget {
     required this.onTap,
     this.isOpen = false,
     this.bearing,
-    this.setKeys = const {},
+    this.ticked,
+    this.onTick,
   });
 
   final bool isOpen;
 
   /// A rotation's on-board bearing, when its telemetry log holds one.
   final CatalogBearing? bearing;
-  final Set<String> setKeys;
+  final TickedBearings? ticked;
+  final void Function(CatalogBearing, bool)? onTick;
 
   final PulseLogSummary log;
   final VoidCallback? onTap;
@@ -719,34 +742,32 @@ class _LogRow extends StatelessWidget {
     }
     final b = bearing;
     if (b != null) {
-      final inSet = setKeys.contains(b.key.id);
       lines.add(Padding(
         padding: const EdgeInsets.only(top: 2),
-        child: Row(children: [
-          Text(b.bearing.bearingDeg.isFinite
-              ? 'Bearing ${b.bearing.bearingDeg.toStringAsFixed(1)}°'
-              : 'Heard, no bearing'),
-          if (inSet) ...[
-            const SizedBox(width: 8),
-            Container(
-              key: ValueKey('flights-in-set-${log.name}'),
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: const Color(0xFF16A34A),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Text('in set',
-                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
-            ),
-          ],
-        ]),
+        child: Text(b.bearing.bearingDeg.isFinite
+            ? 'Bearing ${b.bearing.bearingDeg.toStringAsFixed(1)}°'
+                '${ticked?.has(b) == true ? ' · combined on the map' : ''}'
+            : 'Heard, no bearing'),
       ));
     }
     return ListTile(
-      key: ValueKey('flights-log-${log.name}'),
+      // Keyed by folder and file: Rotation-1.csv is in many folders.
+      key: ValueKey('flights-log-${log.file.parent.uri.pathSegments.where((p) => p.isNotEmpty).last}/${log.name}'),
       selected: isOpen,
       selectedTileColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.10),
-      leading: const Icon(Icons.description_outlined, size: 20),
+      // A rotation with a bearing: a tick box to combine it on the map,
+      // whatever log is open. Tapping the row still opens the file.
+      leading: b != null && b.bearing.hasBearing && ticked != null
+          ? SizedBox(
+              width: 44,
+              height: 44,
+              child: Checkbox(
+                key: ValueKey('flights-tick-${b.folder}/${log.name}'),
+                value: ticked!.has(b),
+                onChanged: (v) => onTick?.call(b, v ?? false),
+              ),
+            )
+          : const Icon(Icons.description_outlined, size: 20),
       contentPadding: const EdgeInsets.only(left: 56, right: 16),
       // The file's own name, as on disk; its time and contents below.
       title: Text(log.name, style: const TextStyle(fontSize: 14)),

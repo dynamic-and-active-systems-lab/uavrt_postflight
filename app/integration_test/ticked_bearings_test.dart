@@ -1,5 +1,5 @@
-// On-Mac pictures of the file-selection redesign (2026-12-20): Flights,
-// the map's log and set strips, and the Bearings screen, on the simulated
+// On-Mac pictures of the file-selection redesign (2026-12-20): Flights
+// with its rotation tick boxes, the map's log strip and ticks chip, on the simulated
 // fixed-transmitter session (simulated near NAU, Flagstaff). Stage first:
 //   .../Data/tmp/picked-sets/TagTracker-Session-2026-12-18-21-35-28-615/
 //       (test/fixtures/sim_session_fixed_tx without its .expected.json files)
@@ -59,7 +59,7 @@ Future<void> _picture(WidgetTester tester, String name) async {
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets('file selection and bearing sets, on the simulated session',
+  testWidgets('file selection and ticked bearings, on the simulated session',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(1100, 800));
     final home = Platform.environment['HOME'];
@@ -72,8 +72,8 @@ void main() {
     for (final f in await library.list()) {
       await library.delete(f);
     }
-    final sets = File('$home/tmp/test-flight-library/bearing_sets.json');
-    if (sets.existsSync()) sets.deleteSync();
+    final ticks = File('$home/tmp/test-flight-library/ticked_bearings.json');
+    if (ticks.existsSync()) ticks.deleteSync();
     // The simulated fixed-transmitter session, staged by the test runner in
     // the app's container (see the header).
     final picked = Directory('$home/tmp/picked-sets');
@@ -93,27 +93,37 @@ void main() {
     await _wait(tester, const Duration(seconds: 1));
     await tester.tap(find.byKey(const ValueKey('flights-open-folder')));
     await _wait(tester, const Duration(seconds: 4));
-    await _picture(tester, 'sets_flights');
+    await _picture(tester, 'ticks_flights_list');
     await tester.tap(find.text('TagTracker-Session-2026-12-18-21-35-28-615'));
     await _wait(tester, const Duration(seconds: 5));
-    await _picture(tester, 'sets_map_no_set');
+    await _picture(tester, 'ticks_map_none');
 
-    await tester.tap(find.byKey(const ValueKey('set-strip-edit')));
+    // Tick both rotations' bearings in Flights.
+    await tester.tap(find.byTooltip('Flights'));
     await _wait(tester, const Duration(seconds: 2));
-    for (final row in find.byType(CheckboxListTile).evaluate().toList()) {
-      await tester.tap(find.byWidget(row.widget));
-      await tester.pump();
+    const session = 'TagTracker-Session-2026-12-18-21-35-28-615';
+    // The folder may have been left closed in this app's settings.
+    if (find.byKey(const ValueKey('flights-tick-$session/Rotation-1.csv')).evaluate().isEmpty) {
+      await tester.tap(find.byKey(const ValueKey('flights-caret-$session')));
+      await _wait(tester, const Duration(seconds: 1));
     }
+    await tester.tap(find.byKey(const ValueKey('flights-tick-$session/Rotation-1.csv')));
+    await tester.tap(find.byKey(const ValueKey('flights-tick-$session/Rotation-2.csv')));
     await _wait(tester, const Duration(seconds: 1));
-    await _picture(tester, 'sets_bearings_screen');
-    await tester.tap(find.byKey(const ValueKey('bearings-show')));
+    await _picture(tester, 'ticks_flights');
+    await tester.pageBack();
     await _wait(tester, const Duration(seconds: 4));
-    await _picture(tester, 'sets_map_with_set');
+    await tester.tap(find.byTooltip('Layers'));
+    await _wait(tester, const Duration(seconds: 1));
+    await tester.ensureVisible(find.byKey(const ValueKey('estimate-position')));
+    await tester.tap(find.byKey(const ValueKey('estimate-position')));
+    await _wait(tester, const Duration(seconds: 3));
+    await _picture(tester, 'ticks_map');
 
     // A phone held upright.
     await tester.binding.setSurfaceSize(const Size(390, 844));
     await _wait(tester, const Duration(seconds: 2));
-    await _picture(tester, 'sets_map_phone');
+    await _picture(tester, 'ticks_map_phone');
     await tester.binding.setSurfaceSize(const Size(1100, 800));
   });
 }

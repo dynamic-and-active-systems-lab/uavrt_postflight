@@ -1,14 +1,14 @@
-// Bearing sets: which on-board bearings are combined into a position
+// Ticked bearings: which on-board bearings are combined into a position
 // estimate, chosen apart from which pulse log is open (Michael,
 // 2026-12-20: bearings may be taken several to a flight, or across flights
-// and sessions, "flight with bearing, land, drive or hike to another
-// location, another bearing flight").
+// and sessions). They are picked by ticking rotation files in Flights.
 //
 // The catalog is every BEARING_RESULT in the telemetry logs of the copied
-// session folders, for every tag. A set names bearings by a stable key
-// (session folder, tag, time of the bearing) so it survives restarts and
-// log-folder refreshes; a bearing a set names that is no longer in the
-// catalog is reported missing, never dropped.
+// session folders, for every tag, each with its Rotation-N.csv. A tick
+// names a bearing by a stable key (session folder, tag, time of the
+// bearing) so it survives restarts and log-folder refreshes; a ticked
+// bearing that is no longer in the catalog is reported missing, never
+// dropped.
 import 'dart:convert';
 import 'dart:io';
 
@@ -135,28 +135,18 @@ abstract final class BearingCatalog {
   }
 }
 
-/// A named group of bearings for one tag.
-class BearingSet {
-  BearingSet({required this.id, required this.name, required this.tag, required this.keys});
+/// The bearings ticked in Flights (Michael, 2026-12-20: tick the
+/// rotation files whose bearings to combine, no named sets), by key.
+class TickedBearings {
+  TickedBearings([Iterable<String>? keys]) : keys = {...?keys};
 
-  final String id;
-  String name;
-  final int tag;
+  final Set<String> keys;
 
-  /// Bearing keys ([BearingKey.id]), in the order they were added.
-  final List<String> keys;
+  bool has(CatalogBearing b) => keys.contains(b.key.id);
 
-  Map<String, Object?> toJson() => {'id': id, 'name': name, 'tag': tag, 'keys': keys};
+  void set(CatalogBearing b, bool on) => on ? keys.add(b.key.id) : keys.remove(b.key.id);
 
-  static BearingSet? fromJson(Object? j) {
-    if (j is! Map) return null;
-    final id = j['id'], name = j['name'], tag = j['tag'], keys = j['keys'];
-    if (id is! String || name is! String || tag is! int || keys is! List) return null;
-    return BearingSet(id: id, name: name, tag: tag, keys: [for (final k in keys) '$k']);
-  }
-
-  /// The catalog's bearings this set names, and the keys it names that the
-  /// catalog no longer has.
+  /// The catalog's ticked bearings, and the ticked keys it no longer has.
   ({List<CatalogBearing> found, List<String> missing}) resolve(List<CatalogBearing> catalog) {
     final byKey = {for (final b in catalog) b.key.id: b};
     final found = <CatalogBearing>[], missing = <String>[];
@@ -168,102 +158,44 @@ class BearingSet {
         found.add(b);
       }
     }
+    found.sort((a, b) => a.bearing.utc.compareTo(b.bearing.utc));
     return (found: found, missing: missing);
   }
 
-  /// How many session folders this set's keys come from.
-  int get sessions => {for (final k in keys) BearingKey.parse(k)?.folder}.length;
+  Map<String, Object?> toJson() => {'version': 1, 'ticked': (keys.toList()..sort())};
+
+  static TickedBearings fromJson(Object? j) => j is Map && j['ticked'] is List
+      ? TickedBearings([for (final k in j['ticked'] as List) '$k'])
+      : TickedBearings();
 }
 
-/// The sets, the active one, and the bearings already offered for the
-/// active set (so a bearing is asked about once).
-class BearingSetState {
-  BearingSetState({List<BearingSet>? sets, this.activeId, Set<String>? seen})
-      : sets = sets ?? [],
-        seen = seen ?? {};
-
-  final List<BearingSet> sets;
-  String? activeId;
-  final Set<String> seen;
-
-  BearingSet? get active {
-    for (final s in sets) {
-      if (s.id == activeId) return s;
-    }
-    return null;
-  }
-
-  Map<String, Object?> toJson() => {
-        'version': 1,
-        'active': activeId,
-        'sets': [for (final s in sets) s.toJson()],
-        'seen': seen.toList(),
-      };
-
-  static BearingSetState fromJson(Object? j) {
-    if (j is! Map) return BearingSetState();
-    return BearingSetState(
-      sets: [
-        for (final s in (j['sets'] as List? ?? const [])) ?BearingSet.fromJson(s),
-      ],
-      activeId: j['active'] as String?,
-      seen: {for (final k in (j['seen'] as List? ?? const [])) '$k'},
-    );
-  }
-
-  /// A new set's id: unique among [sets].
-  String newId() {
-    var n = sets.length + 1;
-    while (sets.any((s) => s.id == 'set-$n')) {
-      n++;
-    }
-    return 'set-$n';
-  }
-
-  /// The bearings to ask about for the active set: its tag's bearings in
-  /// [catalog] that it does not hold and that were not offered before.
-  List<CatalogBearing> unasked(List<CatalogBearing> catalog) {
-    final set = active;
-    if (set == null) return const [];
-    final held = set.keys.toSet();
-    return [
-      for (final b in catalog)
-        if (b.tag == set.tag &&
-            b.bearing.hasBearing &&
-            !held.contains(b.key.id) &&
-            !seen.contains(b.key.id))
-          b,
-    ];
-  }
-}
-
-/// The sets on disk: bearing_sets.json in the app's support folder.
-class BearingSetStore {
-  BearingSetStore({this.baseDirectory});
+/// The ticks on disk: ticked_bearings.json in the app's support folder.
+class TickedBearingsStore {
+  TickedBearingsStore({this.baseDirectory});
 
   /// Replaced in tests.
   final Directory? baseDirectory;
 
-  static BearingSetStore instance = BearingSetStore();
+  static TickedBearingsStore instance = TickedBearingsStore();
 
   Future<File> _file() async {
     final base = baseDirectory ?? FlightLibrary.defaultBase ?? await getApplicationSupportDirectory();
     base.createSync(recursive: true);
-    return File('${base.path}/bearing_sets.json');
+    return File('${base.path}/ticked_bearings.json');
   }
 
-  Future<BearingSetState> load() async {
+  Future<TickedBearings> load() async {
     try {
       final f = await _file();
-      if (!f.existsSync()) return BearingSetState();
-      return BearingSetState.fromJson(jsonDecode(f.readAsStringSync()));
+      if (!f.existsSync()) return TickedBearings();
+      return TickedBearings.fromJson(jsonDecode(f.readAsStringSync()));
     } catch (_) {
-      return BearingSetState();
+      return TickedBearings();
     }
   }
 
-  Future<void> save(BearingSetState s) async {
+  Future<void> save(TickedBearings t) async {
     final f = await _file();
-    f.writeAsStringSync(const JsonEncoder.withIndent(' ').convert(s.toJson()));
+    f.writeAsStringSync(jsonEncode(t.toJson()));
   }
 }

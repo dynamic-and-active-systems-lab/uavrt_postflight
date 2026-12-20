@@ -1,7 +1,7 @@
-// The two strips over the map (2026-12-20 file-selection redesign):
-// top left, the one log being looked at, with < > through its folder;
-// top right, the bearing set being combined, with Edit. In TriTrack's glass,
-// and no bigger than they need to be.
+// Over the map (2026-12-20 file-selection redesign): top left, the one log
+// being looked at, with < > through its folder; top right, a chip for the
+// bearings ticked in Flights, with Clear. In TriTrack's glass, and no
+// bigger than they need to be.
 import 'package:flutter/material.dart';
 
 import '../../core/theme/new_look.dart';
@@ -89,37 +89,48 @@ class LogStrip extends StatelessWidget {
   }
 }
 
-/// The bearing set being combined, or that there is none, with Edit.
-class SetStrip extends StatelessWidget {
-  const SetStrip({super.key, required this.summary, required this.onEdit});
+/// The ticked bearings being combined on the map: how many, any that can
+/// no longer be found, a tap to Flights to change them, and Clear.
+class TicksChip extends StatelessWidget {
+  const TicksChip({
+    super.key,
+    required this.ticked,
+    required this.missing,
+    required this.onOpen,
+    required this.onClear,
+  });
 
-  /// The active set's line, or null with no set.
-  final String? summary;
-  final VoidCallback onEdit;
+  final int ticked, missing;
+  final VoidCallback onOpen, onClear;
 
   @override
   Widget build(BuildContext context) {
     return MapGlassPill(
-      key: const ValueKey('set-strip'),
-      padding: const EdgeInsets.fromLTRB(12, 2, 2, 2),
+      key: const ValueKey('ticks-chip'),
+      padding: const EdgeInsets.fromLTRB(4, 2, 2, 2),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.call_split, size: 16),
-          const SizedBox(width: 6),
           Flexible(
-            child: Text(
-              summary == null ? 'No bearing set: this session\'s bearings' : 'Set: $summary',
-              key: const ValueKey('set-strip-text'),
+            child: TextButton.icon(
+            key: const ValueKey('ticks-chip-open'),
+            onPressed: onOpen,
+            style: TextButton.styleFrom(minimumSize: const Size(44, 40)),
+            icon: const Icon(Icons.call_split, size: 16),
+            label: Text(
+              '$ticked bearing${ticked == 1 ? '' : 's'} ticked'
+              '${missing == 0 ? '' : ' · $missing ticked bearing${missing == 1 ? '' : 's'} missing'}',
+              key: const ValueKey('ticks-chip-text'),
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: NewLook.mapReadoutTextSize),
             ),
           ),
+          ),
           TextButton(
-            key: const ValueKey('set-strip-edit'),
-            onPressed: onEdit,
+            key: const ValueKey('ticks-chip-clear'),
+            onPressed: onClear,
             style: TextButton.styleFrom(minimumSize: const Size(44, 40)),
-            child: Text(summary == null ? 'Bearings' : 'Edit'),
+            child: const Text('Clear'),
           ),
         ],
       ),

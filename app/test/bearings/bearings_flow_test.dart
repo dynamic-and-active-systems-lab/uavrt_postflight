@@ -1,14 +1,14 @@
-// The redesigned selection on the map: a folder opens its newest log, the
-// log strip steps through the folder, the Bearings screen makes a set that
-// the map then draws and estimates from, single files come in as their own
-// group, and a new bearing for the active set is asked about. On the
+// The redesigned selection: a folder opens its newest log, the log strip
+// steps through the folder, rotation files ticked in Flights are the
+// bearings the map draws and estimates from (kept across restarts, cleared
+// from the map), and single files come in as their own group. On the
 // simulated fixed-transmitter session (simulated near NAU, Flagstaff).
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:uavrt_field_review/features/bearings/bearing_sets.dart';
+import 'package:uavrt_field_review/features/bearings/ticked_bearings.dart';
 import 'package:uavrt_field_review/features/logs/flight_folder.dart';
 import 'package:uavrt_field_review/features/logs/log_sources.dart';
 import 'package:uavrt_field_review/main.dart';
@@ -41,17 +41,17 @@ Directory _stage(Directory tmp) {
 void main() {
   late Directory tmp;
   late LogSources before;
-  late BearingSetStore storeBefore;
+  late TickedBearingsStore storeBefore;
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     tmp = Directory.systemTemp.createTempSync('uavrt_flow_');
     before = LogSources.instance;
-    storeBefore = BearingSetStore.instance;
-    BearingSetStore.instance = BearingSetStore(baseDirectory: Directory('${tmp.path}/sets'));
+    storeBefore = TickedBearingsStore.instance;
+    TickedBearingsStore.instance = TickedBearingsStore(baseDirectory: Directory('${tmp.path}/ticks'));
   });
   tearDown(() {
     LogSources.instance = before;
-    BearingSetStore.instance = storeBefore;
+    TickedBearingsStore.instance = storeBefore;
     tmp.deleteSync(recursive: true);
   });
 
@@ -97,33 +97,51 @@ void main() {
     expect(strip(), 'Pulse-2026-12-18-21-35-28-615.csv');
     expect(details(), contains('1 of 4'));
 
-    // No set yet: the session's bearings, as before.
-    expect(find.textContaining('No bearing set'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('set-strip-edit')));
-    await tester.pumpAndSettle();
-    expect(find.text('Bearings'), findsOneWidget);
-    for (final row in find.byType(CheckboxListTile).evaluate().toList()) {
-      await tester.tap(find.byWidget(row.widget));
-      await tester.pump();
-    }
-    final footer = tester.widget<Text>(find.byKey(const ValueKey('bearings-footer'))).data!;
-    expect(footer, contains('2 bearings in "Tag 2, '));
-    expect(footer, contains('estimate 35.18173'));
-    await tester.tap(find.byKey(const ValueKey('bearings-show')));
-    await tester.pumpAndSettle();
-    await settle(tester, 10);
-    expect(find.textContaining('· 2 bearings · 1 session'), findsOneWidget);
+    // Nothing ticked: the session's bearings, as before; no chip.
     expect(find.byKey(const ValueKey('bearing-rays')), findsOneWidget);
+    expect(find.byKey(const ValueKey('ticks-chip')), findsNothing);
 
-    // Kept on disk.
-    final saved = await tester.runAsync(() => BearingSetStore.instance.load());
-    expect(saved!.active!.keys.length, 2);
-
-    // Flights marks the rotations whose bearings are in the set.
+    // Tick both rotations in Flights; the folder says so.
     await tester.tap(find.byTooltip('Flights'));
     await settle(tester);
-    expect(find.byKey(const ValueKey('flights-in-set-Rotation-1.csv')), findsOneWidget);
-    expect(find.byKey(const ValueKey('flights-in-set-Rotation-2.csv')), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.byKey(const ValueKey('flights-tick-$_session/Rotation-1.csv')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('flights-tick-$_session/Rotation-2.csv')));
+    await tester.pump();
+    expect(find.textContaining('2 of 2 bearings ticked'), findsOneWidget);
+    expect(find.textContaining('combined on the map'), findsNWidgets(2));
+    // Back to the map: the chip, and the estimate from the ticked bearings.
+    await tester.pageBack();
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('2 bearings ticked'), findsOneWidget);
+    expect(find.byKey(const ValueKey('bearing-rays')), findsOneWidget);
+    await tester.tap(find.byTooltip('Layers'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const ValueKey('estimate-position')));
+    await tester.tap(find.byKey(const ValueKey('estimate-position')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('35.181731, -111.656704'), findsOneWidget);
+
+    // Kept on disk; a ticked bearing whose session is gone is reported.
+    final saved = await tester.runAsync(() => TickedBearingsStore.instance.load());
+    expect(saved!.keys.length, 2);
+    saved.keys.add('TagTracker-Session-2026-12-17-09-00-00-000|2|1797500000000');
+    await tester.runAsync(() => TickedBearingsStore.instance.save(saved));
+    await tester.tap(find.byTooltip('Flights'));
+    await settle(tester);
+    await tester.pageBack();
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('3 bearings ticked · 1 ticked bearing missing'), findsOneWidget);
+
+    // Clear: back to the session's bearings.
+    await tester.tap(find.byKey(const ValueKey('ticks-chip-clear')));
+    await settle(tester, 10);
+    expect(find.byKey(const ValueKey('ticks-chip')), findsNothing);
+    final cleared = await tester.runAsync(() => TickedBearingsStore.instance.load());
+    expect(cleared!.keys, isEmpty);
   });
 
   testWidgets('single files come in as their own group', (tester) async {
@@ -141,31 +159,5 @@ void main() {
     await settle(tester);
     expect(find.textContaining(FlightLibrary.singleFilesPrefix), findsWidgets);
     expect(find.textContaining('Copied 1 log into'), findsWidgets);
-  });
-
-  testWidgets('a new bearing for the active set is asked about once', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(1100, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    LogSources.instance = _Sources(_stage(tmp));
-    await openFolder(tester);
-    // A set holding one of the session's two bearings.
-    final all = await tester.runAsync(() async => BearingCatalog.load(await FlightLibrary().list()));
-    final s = BearingSetState();
-    s.sets.add(BearingSet(id: 'set-1', name: 'Fixed', tag: 2, keys: [all!.first.key.id]));
-    s.activeId = 'set-1';
-    await tester.runAsync(() => BearingSetStore.instance.save(s));
-
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpWidget(const FieldReviewApp());
-    await settle(tester);
-    expect(find.byKey(const ValueKey('new-bearing-prompt')), findsOneWidget);
-    expect(find.text('1 new bearing for tag 2'), findsOneWidget);
-    expect(find.byKey(const ValueKey('pending-bearings')), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('new-bearing-add')));
-    await settle(tester, 10);
-    expect(find.byKey(const ValueKey('new-bearing-prompt')), findsNothing);
-    final saved = await tester.runAsync(() => BearingSetStore.instance.load());
-    expect(saved!.active!.keys.length, 2);
-    expect(saved.unasked(all), isEmpty);
   });
 }
