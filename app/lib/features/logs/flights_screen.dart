@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../bearings/bearing_sets.dart';
 import 'flight_folder.dart';
 import 'log_root.dart';
 import 'log_sources.dart';
@@ -27,7 +28,20 @@ class OpenedFlight {
 /// of `ListTile`s, and the screen's one main action as a full-width green
 /// button at the bottom.
 class FlightsScreen extends StatefulWidget {
-  const FlightsScreen({super.key, this.library, this.sources, this.sync});
+  const FlightsScreen({
+    super.key,
+    this.library,
+    this.sources,
+    this.sync,
+    this.current,
+    this.setKeys = const {},
+  });
+
+  /// The file open on the map, highlighted in the list.
+  final String? current;
+
+  /// The active bearing set's bearings (BearingKey ids), marked "in set".
+  final Set<String> setKeys;
 
   /// Replaced only by tests.
   final FlightLibrary? library;
@@ -178,6 +192,67 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
         ]),
     ];
     if (mounted) setState(() => _flights = out);
+    // The on-board bearings, for the folder counts and the rotation rows.
+    final catalog = await BearingCatalog.load(folders);
+    if (mounted) setState(() => _bearings = BearingCatalog.byFolder(catalog));
+  }
+
+  /// Each folder's on-board bearings, once the telemetry logs are read.
+  Map<String, List<CatalogBearing>> _bearings = const {};
+
+  /// The bearing whose rotation is [file] in [folder], if any.
+  CatalogBearing? _bearingFor(FlightFolder folder, File file) {
+    final name = file.uri.pathSegments.last;
+    for (final b in _bearings[folder.name] ?? const <CatalogBearing>[]) {
+      if (b.rotationFile == name) return b;
+    }
+    return null;
+  }
+
+  /// Opening a folder opens its newest pulse log.
+  void _openNewestIn(FlightFolder folder, List<PulseLogSummary> logs) {
+    final ok = [
+      for (final l in logs)
+        if (l.name.startsWith('Pulse-') && l.read != null && l.read!.records.isNotEmpty) l,
+    ];
+    if (ok.isEmpty) {
+      _say('${folder.name} has no pulse log with pulses in it.');
+      return;
+    }
+    Navigator.of(context).pop(OpenedFlight(folder: folder, log: ok.last));
+  }
+
+  /// "Open single files…": loose Pulse- and Rotation- logs from anywhere,
+  /// with their .json sidecars and .tlog when picked too.
+  Future<void> _openFiles() async {
+    final List<File> picked;
+    try {
+      picked = await _sources.pickFiles();
+    } on PickedFolderException catch (e) {
+      _say(e.message);
+      return;
+    }
+    if (picked.isEmpty) return;
+    final logs = picked.where((f) {
+      final n = f.uri.pathSegments.last;
+      return n.toLowerCase().endsWith('.csv') &&
+          (n.startsWith('Pulse-') || n.startsWith('Rotation-'));
+    }).length;
+    if (logs == 0) {
+      _say('Pick Pulse- or Rotation- logs (.csv); a .json sidecar and the '
+          '.tlog beside them can come too.');
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final folder = await _library.importFiles(picked);
+      _say('Copied $logs log${logs == 1 ? '' : 's'} into ${folder.name}.');
+    } on FileSystemException catch (e) {
+      _say('Could not copy the files: ${e.message}.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    await _load();
   }
 
   /// Which folders are open, as the person left them; with no choice
@@ -414,14 +489,21 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
                   _FolderHeader(
                     folder: folder,
                     isNew: _sync.fresh.contains(folder.name),
+                    bearings: _bearings[folder.name]?.length,
                     expanded: _isExpanded(folder, flights),
                     onToggle: () => _toggle(folder, flights),
+                    onOpen: () => _openNewestIn(folder, logs),
                     onDelete: _busy ? null : () => _delete(folder),
                   ),
                   if (_isExpanded(folder, flights))
                   for (final log in logs)
                     _LogRow(
                       log: log,
+                      isOpen: widget.current == log.file.path,
+                      bearing: log.name.startsWith('Rotation-')
+                          ? _bearingFor(folder, log.file)
+                          : null,
+                      setKeys: widget.setKeys,
                       onTap: log.read == null || log.read!.records.isEmpty
                           ? null
                           : () => Navigator.of(context).pop(
@@ -433,19 +515,37 @@ class _FlightsScreenState extends State<FlightsScreen> with WidgetsBindingObserv
             ),
       bottomNavigationBar: SafeArea(
         minimum: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-        child: SizedBox(
-          height: 50,
-          child: FilledButton.icon(
-            key: const ValueKey('flights-open-folder'),
-            onPressed: _busy ? null : _openFolder,
-            icon: _busy
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.folder_open_outlined),
-            label: const Text('Open a folder'),
-          ),
+        child: Row(
+          children: [
+            Expanded(
+              child: SizedBox(
+                height: 50,
+                child: FilledButton.icon(
+                  key: const ValueKey('flights-open-folder'),
+                  onPressed: _busy ? null : _openFolder,
+                  icon: _busy
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.folder_open_outlined),
+                  label: const Text('Open a session folder'),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: SizedBox(
+                height: 50,
+                child: OutlinedButton.icon(
+                  key: const ValueKey('flights-open-files'),
+                  onPressed: _busy ? null : _openFiles,
+                  icon: const Icon(Icons.note_add_outlined),
+                  label: const Text('Open single files…'),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -509,8 +609,16 @@ class _FolderHeader extends StatelessWidget {
     required this.onDelete,
     required this.expanded,
     required this.onToggle,
+    required this.onOpen,
+    this.bearings,
     this.isNew = false,
   });
+
+  /// Opens the folder's newest pulse log.
+  final VoidCallback onOpen;
+
+  /// How many on-board bearings its telemetry logs hold; null until read.
+  final int? bearings;
 
   final FlightFolder folder;
   final VoidCallback? onDelete;
@@ -526,7 +634,7 @@ class _FolderHeader extends StatelessWidget {
     // The folder's own name first, as on disk; its time and contents after.
     return ListTile(
       key: ValueKey('flights-folder-${folder.name}'),
-      onTap: onToggle,
+      onTap: onOpen,
       leading: IconButton(
         key: ValueKey('flights-caret-${folder.name}'),
         tooltip: expanded ? 'Collapse' : 'Expand',
@@ -558,8 +666,9 @@ class _FolderHeader extends StatelessWidget {
       ]),
       subtitle: Text([
         if (t != null) formatLocal(t),
-        '$pulses pulse log${pulses == 1 ? '' : 's'}'
-            '${rotations == 0 ? '' : ', $rotations rotation log${rotations == 1 ? '' : 's'}'}',
+        '$pulses pulse log${pulses == 1 ? '' : 's'}',
+        if (rotations > 0) '$rotations rotation${rotations == 1 ? '' : 's'}',
+        if (bearings != null && bearings! > 0) '$bearings bearing${bearings == 1 ? '' : 's'}',
       ].join(' · ')),
       trailing: IconButton(
         icon: const Icon(Icons.delete_outline),
@@ -572,7 +681,19 @@ class _FolderHeader extends StatelessWidget {
 }
 
 class _LogRow extends StatelessWidget {
-  const _LogRow({required this.log, required this.onTap});
+  const _LogRow({
+    required this.log,
+    required this.onTap,
+    this.isOpen = false,
+    this.bearing,
+    this.setKeys = const {},
+  });
+
+  final bool isOpen;
+
+  /// A rotation's on-board bearing, when its telemetry log holds one.
+  final CatalogBearing? bearing;
+  final Set<String> setKeys;
 
   final PulseLogSummary log;
   final VoidCallback? onTap;
@@ -596,8 +717,35 @@ class _LogRow extends StatelessWidget {
       ].join(' · ')));
       if (read.note != null) lines.add(Text(read.note!, style: muted));
     }
+    final b = bearing;
+    if (b != null) {
+      final inSet = setKeys.contains(b.key.id);
+      lines.add(Padding(
+        padding: const EdgeInsets.only(top: 2),
+        child: Row(children: [
+          Text(b.bearing.bearingDeg.isFinite
+              ? 'Bearing ${b.bearing.bearingDeg.toStringAsFixed(1)}°'
+              : 'Heard, no bearing'),
+          if (inSet) ...[
+            const SizedBox(width: 8),
+            Container(
+              key: ValueKey('flights-in-set-${log.name}'),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: const Color(0xFF16A34A),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text('in set',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: Colors.white)),
+            ),
+          ],
+        ]),
+      ));
+    }
     return ListTile(
       key: ValueKey('flights-log-${log.name}'),
+      selected: isOpen,
+      selectedTileColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.10),
       leading: const Icon(Icons.description_outlined, size: 20),
       contentPadding: const EdgeInsets.only(left: 56, right: 16),
       // The file's own name, as on disk; its time and contents below.

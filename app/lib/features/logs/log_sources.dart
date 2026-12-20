@@ -20,6 +20,25 @@ abstract class LogSources {
   /// chosen but could not be read.
   Future<Directory?> pickFolder();
 
+  /// "Open single files…": the files picked, readable by the app (the
+  /// pickers copy them in where the platform needs it). Empty when the
+  /// person cancels.
+  Future<List<File>> pickFiles() async {
+    try {
+      // file_picker 13 picks several files at once.
+      final r = await FilePicker.pickFiles(
+        dialogTitle: 'Choose pulse or rotation logs',
+        type: FileType.any,
+      );
+      return [
+        for (final f in r)
+          if (f.path != null) File(f.path!),
+      ];
+    } on PlatformException catch (e) {
+      throw PickedFolderException('The file picker failed: ${e.message ?? e.code}');
+    }
+  }
+
   /// Called once the folder [pickFolder] returned has been copied into the
   /// app, so a temporary copy can be removed.
   Future<void> donePicking(Directory picked) async {}

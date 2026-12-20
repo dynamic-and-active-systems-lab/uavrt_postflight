@@ -16,7 +16,10 @@ import '../../logs/bearing_layers.dart';
 import '../../logs/flight_folder.dart';
 import '../../logs/flight_layers.dart';
 import '../../logs/pulse_log_reader.dart';
+import '../../bearings/bearing_sets.dart';
+import '../../bearings/bearings_screen.dart';
 import '../../logs/known_tag.dart';
+import '../../logs/map_strips.dart';
 import '../../logs/log_root.dart';
 import '../../../terrain/dem_tile_store.dart';
 import '../../logs/rotation_plot.dart';
@@ -121,6 +124,170 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
   }
   int _signalRun = 0;
 
+  /// The bearing sets and the catalog of every on-board bearing in the
+  /// copied sessions (2026-12-20 redesign): which bearings are combined is
+  /// chosen apart from which log is open.
+  BearingSetState _sets = BearingSetState();
+  List<CatalogBearing> _catalog = const [];
+
+  /// New bearings being asked about; drawn dashed until decided.
+  List<CatalogBearing> _pending = const [];
+  bool _asking = false;
+
+  Future<void> _loadSets() async {
+    final s = await BearingSetStore.instance.load();
+    if (mounted) setState(() => _sets = s);
+    await _refreshCatalog();
+  }
+
+  Future<void> _refreshCatalog() async {
+    final folders = await FlightLibrary().list();
+    final c = await BearingCatalog.load(folders);
+    if (!mounted) return;
+    setState(() => _catalog = c);
+    _askAboutNew();
+  }
+
+  /// The bearings drawn and combined: the active set's, whatever log is
+  /// open; with no set, the open session's for its tag, as before.
+  List<TlogBearing> get _shownBearings {
+    final set = _sets.active;
+    if (set != null) {
+      return [
+        for (final b in set.resolve(_catalog).found)
+          if (b.bearing.hasBearing) b.bearing,
+      ];
+    }
+    final f = _flight;
+    return f == null ? const [] : drawableBearings(f.bearings, f.tag);
+  }
+
+  int get _shownTag => _sets.active?.tag ?? _flight?.tag ?? 0;
+
+  Future<void> _openBearings() async {
+    final r = await Navigator.of(context).push<BearingsResult>(MaterialPageRoute(
+      builder: (_) => BearingsScreen(
+        catalog: _catalog,
+        state: _sets,
+        initialTag: _flight?.tag,
+      ),
+    ));
+    if (r == null || !mounted) return;
+    await BearingSetStore.instance.save(r.state);
+    setState(() {
+      _sets = r.state;
+      _estimate = null;
+      _clearCards();
+    });
+    final shown = _shownBearings;
+    // The bearings' starts and, where they cross, the estimate.
+    final est = shown.length >= 2 ? BearingEstimate.of(_shownTag, shown).position : null;
+    final pts = [
+      for (final b in shown) LatLng(b.position!.lat, b.position!.lon),
+      ?est,
+    ];
+    if (r.showOnMap && pts.isNotEmpty) {
+      _mapController.fitCamera(CameraFit.coordinates(
+        coordinates: pts.length == 1 ? [pts.first, pts.first] : pts,
+        padding: const EdgeInsets.fromLTRB(40, 190, 80, 160),
+        maxZoom: 17,
+      ));
+    }
+  }
+
+  /// A new bearing for the active set's tag: add it, start a new set with
+  /// it, or leave it unticked on the Bearings screen.
+  Future<void> _askAboutNew() async {
+    final set = _sets.active;
+    if (set == null || _asking) return;
+    final fresh = _sets.unasked(_catalog);
+    if (fresh.isEmpty) return;
+    _asking = true;
+    setState(() => _pending = fresh);
+    final n = fresh.length;
+    final choice = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('new-bearing-prompt'),
+        title: Text('$n new bearing${n == 1 ? '' : 's'} for tag ${set.tag}'),
+        content: Text([
+          for (final b in fresh.take(4))
+            '${b.bearing.bearingDeg.toStringAsFixed(1)}° from ${b.folder}'
+                '${b.rotationFile == null ? '' : ' (${b.rotationFile})'}',
+          if (n > 4) '… and ${n - 4} more',
+        ].join('\n')),
+        actions: [
+          TextButton(
+            key: const ValueKey('new-bearing-not-now'),
+            onPressed: () => Navigator.of(context).pop('later'),
+            child: const Text('Not now'),
+          ),
+          TextButton(
+            key: const ValueKey('new-bearing-new-set'),
+            onPressed: () => Navigator.of(context).pop('new'),
+            child: Text('Start a new set for tag ${set.tag}'),
+          ),
+          FilledButton(
+            key: const ValueKey('new-bearing-add'),
+            onPressed: () => Navigator.of(context).pop('add'),
+            child: Text('Add to ${set.name}'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    final keys = [for (final b in fresh) b.key.id];
+    setState(() {
+      _sets.seen.addAll(keys);
+      if (choice == 'add') {
+        set.keys.addAll(keys);
+      } else if (choice == 'new') {
+        final s = BearingSet(
+            id: _sets.newId(), name: 'Tag ${set.tag}, new', tag: set.tag, keys: keys);
+        _sets.sets.add(s);
+        _sets.activeId = s.id;
+      }
+      _pending = const [];
+      _estimate = null;
+    });
+    _asking = false;
+    await BearingSetStore.instance.save(_sets);
+  }
+
+  /// Whether the map is narrow (set each build), for where the set strip goes.
+  bool _narrow = false;
+
+  /// The open log's folder's logs, read when a log opens, for the log
+  /// strip and its < >.
+  List<PulseLogSummary> _folderLogs = const [];
+
+  void _readFolderLogs() {
+    final f = _flight;
+    _folderLogs = f == null
+        ? const []
+        : [
+            for (final file in [...f.flight.folder.pulseLogs, ...f.flight.folder.rotationLogs])
+              PulseLogSummary.of(file),
+          ];
+  }
+
+  Future<void> _step(int delta) async {
+    final f = _flight;
+    if (f == null) return;
+    final logs = _folderLogs;
+    var i = logs.indexWhere((l) => l.file.path == f.flight.log.file.path);
+    while (true) {
+      i += delta;
+      if (i < 0 || i >= logs.length) return;
+      final l = logs[i];
+      if (l.read != null && l.read!.records.isNotEmpty) {
+        await _open(OpenedFlight(folder: f.flight.folder, log: l));
+        return;
+      }
+    }
+  }
+
   /// The colors the pulses and the legend use: the signal map's range when
   /// it is drawn, so the two read alike; the pulses' own otherwise.
   ({double min, double max})? get _signalColors {
@@ -207,7 +374,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
       final map = _signal ?? await computeSignalMap(f, _signalSetting);
       final bearings = _layers.bearings
           ? [
-              for (final b in drawableBearings(f.bearings, f.tag))
+              for (final b in _shownBearings)
                 () {
                   final end = destinationPoint(GeoPoint(b.position!.lat, b.position!.lon),
                       b.bearingDeg, BearingStyle.rayMeters);
@@ -262,13 +429,24 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
     // New flights from the log folder: at start and whenever the app comes
     // back to the front, so the flight just landed is waiting in Flights.
     WidgetsBinding.instance.addObserver(this);
+    LogRootSync.instance.addListener(_logRootChanged);
     LogRootSync.instance.sync();
+    _loadSets();
     SignalMapSetting.load().then((m) {
       if (mounted) {
         setState(() => _signalSetting =
             _signalSetting.copyWith(smooth: m.smooth, gridResM: m.gridResM, ruleSpacing: m.gridResM == null));
       }
     });
+  }
+
+  DateTime? _lastSync;
+  void _logRootChanged() {
+    final t = LogRootSync.instance.lastChecked;
+    if (t != null && t != _lastSync && !LogRootSync.instance.syncing) {
+      _lastSync = t;
+      _refreshCatalog();
+    }
   }
 
   @override
@@ -305,6 +483,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    LogRootSync.instance.removeListener(_logRootChanged);
     _location.removeListener(_locationChanged);
     _mapController.dispose();
     super.dispose();
@@ -312,9 +491,20 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
 
   Future<void> _openFlights() async {
     final opened = await Navigator.of(context).push<OpenedFlight>(
-      MaterialPageRoute(builder: (_) => const FlightsScreen()),
+      MaterialPageRoute(
+        builder: (_) => FlightsScreen(
+          current: _flight?.flight.log.file.path,
+          setKeys: {...?_sets.active?.keys},
+        ),
+      ),
     );
+    _refreshCatalog();
     if (opened == null || !mounted) return;
+    await _open(opened);
+  }
+
+  /// Opens one log on the map: from Flights, or by < > on the log strip.
+  Future<void> _open(OpenedFlight opened) async {
     final showPath = await FlightPathSetting.load();
     var view = FlightView(
       flight: opened,
@@ -324,6 +514,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
     if (!mounted) return;
     setState(() {
       _flight = view;
+      _readFolderLogs();
       _loadKnownTag();
       _estimate = null;
       _signal = null;
@@ -407,7 +598,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
   Future<void> _openLayers() async {
     final f = _flight;
     if (f == null) return;
-    final usable = drawableBearings(f.bearings, f.tag);
+    final usable = _shownBearings;
     var layers = _layers;
     var colorBy = f.colorBy;
     final knownText = TextEditingController(
@@ -553,7 +744,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
       if (recolor) _flight = f.copyWith(colorBy: colorBy);
       if (estimate == true) {
         _clearCards();
-        _estimate = BearingEstimate.of(f.tag, usable);
+        _estimate = BearingEstimate.of(_shownTag, usable);
       }
     });
     if (recolor) _updateSignal();
@@ -594,7 +785,11 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
       // White status bar icons over the dark top fade, as on TriTrack's Map.
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
-        body: Stack(
+        body: LayoutBuilder(builder: (context, box) {
+          // Narrow (a phone held upright): the set strip goes under the log
+          // strip, clear of the map-type switch.
+          _narrow = box.maxWidth < 700;
+          return Stack(
           key: const ValueKey('main-map'),
           children: [
             DesktopTrackpadZoom(
@@ -653,7 +848,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                       IgnorePointer(child: w),
                   if (_flight != null)
                     for (final w in bearingLayers(
-                      drawableBearings(_flight!.bearings, _flight!.tag),
+                      _shownBearings,
                       _layers,
                       selected: _selectedBearing,
                       onTap: (b) => setState(() {
@@ -678,6 +873,31 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                               _estimate = null;
                               _strongestCard = true;
                             })),
+                  if (_pending.isNotEmpty)
+                    IgnorePointer(
+                      child: PolylineLayer(
+                        key: const ValueKey('pending-bearings'),
+                        polylines: [
+                          for (final b in _pending)
+                            if (b.bearing.hasBearing)
+                              Polyline(
+                                points: [
+                                  LatLng(b.bearing.position!.lat, b.bearing.position!.lon),
+                                  () {
+                                    final e = destinationPoint(
+                                        GeoPoint(b.bearing.position!.lat, b.bearing.position!.lon),
+                                        b.bearing.bearingDeg,
+                                        BearingStyle.rayMeters);
+                                    return LatLng(e.latitude, e.longitude);
+                                  }(),
+                                ],
+                                color: BearingStyle.ray,
+                                strokeWidth: 3,
+                                pattern: StrokePattern.dashed(segments: const [12, 8]),
+                              ),
+                        ],
+                      ),
+                    ),
                   if (_flight != null && _knownTag != null)
                     ...knownTagLayers(_knownTag!,
                         onTap: () => setState(() {
@@ -748,6 +968,29 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                 children: [
                   // The tag is the first control once a flight is open.
                   if (_flight != null) ...[
+                    Builder(builder: (context) {
+                      final logs = _folderLogs;
+                      final i = logs.indexWhere(
+                          (l) => l.file.path == _flight!.flight.log.file.path);
+                      return LogStrip(
+                        view: _flight!,
+                        index: i < 0 ? 0 : i,
+                        count: logs.isEmpty ? 1 : logs.length,
+                        onPrevious: i > 0 ? () => _step(-1) : null,
+                        onNext: i >= 0 && i < logs.length - 1 ? () => _step(1) : null,
+                      );
+                    }),
+                    const SizedBox(height: 8),
+                    // On a narrow screen the set strip sits here, under the
+                    // log strip, clear of the map-type switch.
+                    if ((_catalog.isNotEmpty || _sets.active != null) &&
+                        _narrow) ...[
+                      SetStrip(
+                        summary: _sets.active == null ? null : setSummary(_sets.active!, _catalog),
+                        onEdit: _openBearings,
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     FlightTagPill(view: _flight!, onTap: _openFlightSheet),
                     const SizedBox(height: 8),
                     if ((_signalColors ?? _flight!.colorRange) != null) ...[
@@ -918,6 +1161,20 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                 ),
               ),
             ),
+            if ((_catalog.isNotEmpty || _sets.active != null) &&
+                !_narrow)
+              Positioned(
+                key: const ValueKey('map-set-strip'),
+                top: topBase,
+                right: NewLook.mapControlInset + NewLook.mapButtonSize + NewLook.mapButtonGap,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: SetStrip(
+                    summary: _sets.active == null ? null : setSummary(_sets.active!, _catalog),
+                    onEdit: _openBearings,
+                  ),
+                ),
+              ),
             Positioned(
               key: const ValueKey('map-right-controls'),
               right: NewLook.mapControlInset,
@@ -971,7 +1228,8 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
               ),
             ),
           ],
-        ),
+        );
+        }),
       ),
     );
   }

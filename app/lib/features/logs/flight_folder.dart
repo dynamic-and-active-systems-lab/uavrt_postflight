@@ -291,6 +291,42 @@ class FlightLibrary {
     }
   }
 
+  /// Name of the group that loose files picked one by one are copied into.
+  static const singleFilesPrefix = 'Single files ';
+
+  /// "Open single files…": copies the picked logs (with any .json sidecar
+  /// and .tlog picked beside them) into one new group folder named for the
+  /// time they were opened, so they sit in the list like a session.
+  Future<FlightFolder> importFiles(List<File> files) async {
+    final r = await root();
+    final now = DateTime.now();
+    String two(int v) => v.toString().padLeft(2, '0');
+    final stamp = '${now.year}-${two(now.month)}-${two(now.day)} '
+        '${two(now.hour)}-${two(now.minute)}-${two(now.second)}';
+    var dest = Directory('${r.path}/$singleFilesPrefix$stamp');
+    var n = 2;
+    while (dest.existsSync()) {
+      dest = Directory('${r.path}/$singleFilesPrefix$stamp ($n)');
+      n++;
+    }
+    dest.createSync(recursive: true);
+    final copied = <String, List<int>>{};
+    for (final f in files) {
+      final lower = f.path.toLowerCase();
+      if (!_copied.any(lower.endsWith)) continue;
+      final name = _basename(f.path);
+      f.copySync('${dest.path}/$name');
+      final st = f.statSync();
+      copied[name] = [st.size, st.modified.millisecondsSinceEpoch];
+    }
+    File('${dest.path}/$sourceFile').writeAsStringSync(jsonEncode({
+      'source_files': [for (final f in files) f.absolute.path],
+      'copied_at': DateTime.now().toUtc().toIso8601String(),
+      'files': copied,
+    }));
+    return FlightFolder(dest);
+  }
+
   static String? _sourceOf(Directory dest) {
     final f = File('${dest.path}/$sourceFile');
     if (!f.existsSync()) return null;
