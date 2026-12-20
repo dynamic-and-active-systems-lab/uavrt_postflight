@@ -39,8 +39,8 @@ class PointCard extends StatelessWidget {
   final LatLng point;
   final VoidCallback onClose;
 
-  /// With a flight open: makes this point the flight's known tag position
-  /// (for testing). Null hides the button.
+  /// With a flight open: asks whether to save this point as the flight's
+  /// known tag position (it saves nothing itself). Null hides the button.
   final VoidCallback? onSetKnownTag;
   final CoordinateFormat coordinateFormat;
 
@@ -93,7 +93,7 @@ class PointCard extends StatelessWidget {
                           TextButton(
                             key: const ValueKey('point-card-known-tag'),
                             onPressed: onSetKnownTag,
-                            child: const Text('Set as known tag (testing)'),
+                            child: const Text('Save as known tag position…'),
                           ),
                         OutlinedButton.icon(
                           key: const ValueKey('point-card-copy'),

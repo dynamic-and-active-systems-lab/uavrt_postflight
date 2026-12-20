@@ -250,12 +250,20 @@ void main() {
 
     // The simulator's transmitter as the known tag position, then the
     // estimate: the card says how far the estimate landed from it.
-    await tester.tap(find.byTooltip('Layers'));
+    // Long-press a spot: the point card, then the dialog, with the
+    // transmitter's position pasted in.
+    await tester.longPressAt(const Offset(500, 300));
     await _wait(tester, const Duration(seconds: 1));
-    await tester.ensureVisible(find.byKey(const ValueKey('known-tag-entry')));
-    await tester.enterText(find.byKey(const ValueKey('known-tag-entry')),
+    await _picture(tester, 'point_card');
+    await tester.tap(find.byKey(const ValueKey('point-card-known-tag')));
+    await _wait(tester, const Duration(seconds: 1));
+    await tester.enterText(find.byKey(const ValueKey('known-tag-lat')),
         '35.181741, -111.656720');
-    await tester.tap(find.byKey(const ValueKey('known-tag-set')));
+    await _wait(tester, const Duration(seconds: 1));
+    await _picture(tester, 'known_tag_dialog');
+    await tester.tap(find.byKey(const ValueKey('known-tag-save')));
+    await _wait(tester, const Duration(seconds: 1));
+    await tester.tap(find.byTooltip('Layers'));
     await _wait(tester, const Duration(seconds: 1));
     await tester.ensureVisible(find.byKey(const ValueKey('estimate-position')));
     await tester.tap(find.byKey(const ValueKey('estimate-position')));
@@ -265,5 +273,11 @@ void main() {
         matching: find.byType(GestureDetector)), warnIfMissed: false);
     await _wait(tester, const Duration(seconds: 1));
     await _picture(tester, 'known_tag');
+    // Delete, so the next run starts with none.
+    await tester.tap(find.byKey(const ValueKey('known-tag-delete')));
+    await _wait(tester, const Duration(seconds: 1));
+    await tester.tap(find.byKey(const ValueKey('known-tag-delete-confirm')));
+    await _wait(tester, const Duration(seconds: 1));
+    expect(find.byKey(const ValueKey('known-tag')), findsNothing);
   });
 }

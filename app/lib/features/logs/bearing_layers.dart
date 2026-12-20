@@ -361,6 +361,7 @@ class InfoCard extends StatelessWidget {
     required this.copyText,
     required this.onClose,
     this.note,
+    this.actions = const [],
   });
 
   final String title;
@@ -368,6 +369,9 @@ class InfoCard extends StatelessWidget {
   final String copyText;
   final VoidCallback onClose;
   final String? note;
+
+  /// Buttons before Copy (the known tag card's Edit and Delete).
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -415,7 +419,13 @@ class InfoCard extends StatelessWidget {
               ),
             Align(
               alignment: Alignment.centerRight,
-              child: OutlinedButton.icon(
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                alignment: WrapAlignment.end,
+                children: [
+                  ...actions,
+                  OutlinedButton.icon(
                 key: const ValueKey('info-card-copy'),
                 style: OutlinedButton.styleFrom(
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -429,6 +439,8 @@ class InfoCard extends StatelessWidget {
                   m?.showSnackBar(SnackBar(
                       content: Text('Copied. Paste it into any app.')));
                 },
+              ),
+                ],
               ),
             ),
           ],

@@ -255,15 +255,35 @@ void main() {
         findsOneWidget);
     expect(find.textContaining('Not an on-board bearing'), findsOneWidget);
 
-    // A known tag position (testing), set from a long-pressed point.
+    // A known tag position, from a long-pressed point: the card saves
+    // nothing; its button asks, and only Save stores it.
     await tester.tap(find.byTooltip('Close'));
     await tester.pump();
     await tester.longPressAt(const Offset(300, 300));
     await tester.pump();
+    expect(find.byKey(const ValueKey('point-card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('known-tag')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('point-card-known-tag')));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('known-tag-dialog')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('known-tag-cancel')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('known-tag')), findsNothing,
+        reason: 'Cancel saves nothing');
+    await tester.tap(find.byKey(const ValueKey('point-card-known-tag')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('known-tag-save')));
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('known-tag')), findsOneWidget);
-    expect(find.textContaining('Known tag position (testing) · tag 42'), findsOneWidget);
+    expect(find.textContaining('Known tag position · tag 42'), findsOneWidget);
     expect(find.textContaining('From the strongest signal: '), findsOneWidget);
+    // Delete asks once, then the marker is gone.
+    await tester.tap(find.byKey(const ValueKey('known-tag-delete')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('known-tag-delete-dialog')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('known-tag-delete-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('known-tag')), findsNothing);
+    expect(find.byKey(const ValueKey('known-tag-card')), findsNothing);
   });
 }

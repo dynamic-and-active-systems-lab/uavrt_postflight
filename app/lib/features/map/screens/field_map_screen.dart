@@ -112,6 +112,21 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
     _knownTag = f == null ? null : KnownTag.load(f.flight.folder, f.tag);
   }
 
+  /// Asks for the known tag position, from [start]; saves only on Save.
+  Future<void> _askKnownTag(LatLng start, {bool editing = false}) async {
+    final f = _flight;
+    if (f == null) return;
+    final p = await showKnownTagDialog(context, start, f.tag,
+        title: editing ? 'Known tag position' : 'Save as known tag position');
+    if (p != null && mounted) _setKnownTag(p);
+  }
+
+  Future<void> _deleteKnownTag() async {
+    final f = _flight;
+    if (f == null) return;
+    if (await confirmDeleteKnownTag(context, f.tag) && mounted) _setKnownTag(null);
+  }
+
   void _setKnownTag(LatLng? p) {
     final f = _flight;
     if (f == null) return;
@@ -567,11 +582,6 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
     final usable = _shownBearings;
     var layers = _layers;
     var colorBy = f.colorBy;
-    final knownText = TextEditingController(
-        text: _knownTag == null
-            ? ''
-            : '${_knownTag!.latitude.toStringAsFixed(6)}, ${_knownTag!.longitude.toStringAsFixed(6)}');
-    String? knownNote;
     final estimate = await showModalBottomSheet<bool>(
       context: context,
       showDragHandle: true,
@@ -638,49 +648,6 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                   sw('layer-slope', 'Surface-slope bearing (experimental)',
                       layers.surfaceSlope,
                       (x) => layers = layers.copyWith(surfaceSlope: x)),
-                  const SizedBox(height: 8),
-                  Text('Known tag position (testing)',
-                      style: Theme.of(context).textTheme.bodyMedium),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('known-tag-entry'),
-                          controller: knownText,
-                          decoration: const InputDecoration(
-                            hintText: 'lat, lon (or long-press the map)',
-                            isDense: true,
-                          ),
-                          keyboardType: const TextInputType.numberWithOptions(
-                              signed: true, decimal: true),
-                        ),
-                      ),
-                      TextButton(
-                        key: const ValueKey('known-tag-set'),
-                        onPressed: () {
-                          final p = KnownTag.parse(knownText.text);
-                          if (p == null) {
-                            setSheet(() => knownNote = 'Enter decimal degrees: lat, lon.');
-                            return;
-                          }
-                          _setKnownTag(p);
-                          setSheet(() => knownNote = 'Set for tag ${f.tag}.');
-                        },
-                        child: const Text('Set'),
-                      ),
-                      TextButton(
-                        key: const ValueKey('known-tag-clear'),
-                        onPressed: () {
-                          _setKnownTag(null);
-                          knownText.clear();
-                          setSheet(() => knownNote = 'Cleared.');
-                        },
-                        child: const Text('Clear'),
-                      ),
-                    ],
-                  ),
-                  if (knownNote != null)
-                    Text(knownNote!, style: Theme.of(context).textTheme.bodySmall),
                   const SizedBox(height: 8),
                   SizedBox(
                     width: double.infinity,
@@ -996,6 +963,8 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                               : LatLng(_signal!.strongest!.lat, _signal!.strongest!.lon),
                           estimate: _estimate?.position,
                           onClose: () => setState(() => _knownCard = false),
+                          onEdit: () => _askKnownTag(_knownTag!, editing: true),
+                          onDelete: _deleteKnownTag,
                         ),
                       ),
                     ),
@@ -1048,7 +1017,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                           point: _selected!,
                           onClose: () => setState(() => _selected = null),
                           onSetKnownTag:
-                              _flight == null ? null : () => _setKnownTag(_selected),
+                              _flight == null ? null : () => _askKnownTag(_selected!),
                         ),
                       ),
                     ),

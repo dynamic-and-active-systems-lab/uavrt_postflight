@@ -43,6 +43,18 @@ class KnownTag {
     _file(f).writeAsStringSync(jsonEncode(all));
   }
 
+  /// A latitude in decimal degrees, -90 to 90; null if it is not one.
+  static double? latitude(String text) {
+    final v = double.tryParse(text.trim());
+    return v == null || !v.isFinite || v.abs() > 90 ? null : v;
+  }
+
+  /// A longitude in decimal degrees, -180 to 180; null if it is not one.
+  static double? longitude(String text) {
+    final v = double.tryParse(text.trim());
+    return v == null || !v.isFinite || v.abs() > 180 ? null : v;
+  }
+
   /// "lat, lon" (or separated by spaces) in decimal degrees; null if it
   /// is not that.
   static LatLng? parse(String text) {
@@ -98,18 +110,126 @@ List<Widget> knownTagLayers(LatLng p, {required VoidCallback onTap}) => [
     ];
 
 InfoCard knownTagCard(LatLng p, int tag,
-        {LatLng? strongest, LatLng? estimate, required VoidCallback onClose}) =>
+        {LatLng? strongest,
+        LatLng? estimate,
+        required VoidCallback onClose,
+        required VoidCallback onEdit,
+        required VoidCallback onDelete}) =>
     InfoCard(
       key: const ValueKey('known-tag-card'),
-      title: 'Known tag position (testing) · tag $tag',
+      title: 'Known tag position · tag $tag',
       lines: [
         '${p.latitude.toStringAsFixed(6)}, ${p.longitude.toStringAsFixed(6)}',
         if (strongest != null) 'From the strongest signal: ${offsetTo(strongest, p)}',
         if (estimate != null) 'From the position estimate: ${offsetTo(estimate, p)}',
-        if (strongest == null && estimate == null)
-          'Show the signal map or estimate a position to compare.',
       ],
-      note: 'For testing: where the tag really was, entered by hand.',
       copyText: '${p.latitude.toStringAsFixed(6)}, ${p.longitude.toStringAsFixed(6)}',
       onClose: onClose,
+      actions: [
+        TextButton(
+          key: const ValueKey('known-tag-delete'),
+          onPressed: onDelete,
+          child: const Text('Delete'),
+        ),
+        TextButton(
+          key: const ValueKey('known-tag-edit'),
+          onPressed: onEdit,
+          child: const Text('Edit'),
+        ),
+      ],
     );
+
+/// Asks for a known tag position, starting from [initial]: Latitude and
+/// Longitude fields in decimal degrees, Save only while both are valid.
+/// Pasting "lat, lon" into either field fills both. Returns the position on
+/// Save, null on Cancel (Michael, 2026-12-20: saving must be deliberate,
+/// and typed in when it is known better than a click).
+Future<LatLng?> showKnownTagDialog(BuildContext context, LatLng initial, int tag,
+    {String title = 'Save as known tag position'}) {
+  final lat = TextEditingController(text: initial.latitude.toStringAsFixed(6));
+  final lon = TextEditingController(text: initial.longitude.toStringAsFixed(6));
+  return showDialog<LatLng>(
+    context: context,
+    builder: (context) => StatefulBuilder(builder: (context, setDialog) {
+      void pasted(String v) {
+        final both = KnownTag.parse(v);
+        if (both != null) {
+          lat.text = both.latitude.toString();
+          lon.text = both.longitude.toString();
+        }
+        setDialog(() {});
+      }
+
+      final la = KnownTag.latitude(lat.text), lo = KnownTag.longitude(lon.text);
+      const kb = TextInputType.numberWithOptions(signed: true, decimal: true);
+      return AlertDialog(
+        key: const ValueKey('known-tag-dialog'),
+        title: Text('$title · tag $tag'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const ValueKey('known-tag-lat'),
+              controller: lat,
+              keyboardType: kb,
+              decoration: InputDecoration(
+                labelText: 'Latitude',
+                helperText: 'Decimal degrees, -90 to 90',
+                errorText: la == null ? 'Not a latitude' : null,
+              ),
+              onChanged: pasted,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              key: const ValueKey('known-tag-lon'),
+              controller: lon,
+              keyboardType: kb,
+              decoration: InputDecoration(
+                labelText: 'Longitude',
+                helperText: 'Decimal degrees, -180 to 180',
+                errorText: lo == null ? 'Not a longitude' : null,
+              ),
+              onChanged: pasted,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('known-tag-cancel'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('known-tag-save'),
+            onPressed: la == null || lo == null
+                ? null
+                : () => Navigator.of(context).pop(LatLng(la, lo)),
+            child: const Text('Save'),
+          ),
+        ],
+      );
+    }),
+  );
+}
+
+/// Asks once before deleting the known tag position.
+Future<bool> confirmDeleteKnownTag(BuildContext context, int tag) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        key: const ValueKey('known-tag-delete-dialog'),
+        title: Text('Delete the known tag position for tag $tag?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('known-tag-delete-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
