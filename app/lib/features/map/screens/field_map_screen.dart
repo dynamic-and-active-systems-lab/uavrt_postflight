@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -139,6 +140,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
   Future<void> _refreshCatalog() async {
     final folders = await FlightLibrary().list();
     final c = await BearingCatalog.load(folders);
+    _tickedRotationCache.clear();
     if (mounted) setState(() => _catalog = c);
   }
 
@@ -161,6 +163,40 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
       if (found.isNotEmpty) return found.first.tag;
     }
     return _flight?.tag ?? 0;
+  }
+
+  /// The ticked bearings' rotation logs, by path, for their pulse roses:
+  /// a ticked bearing from another session draws its rose too.
+  final Map<String, List<PulseRecord>> _tickedRotationCache = {};
+
+  List<PulseRecord>? _rotationRecords(String path) =>
+      _tickedRotationCache.putIfAbsent(path, () {
+        final s = PulseLogSummary.of(File(path));
+        return s.read?.records ?? const [];
+      });
+
+  /// The roses to draw: each ticked bearing's rotation when any are
+  /// ticked, else the open session's rotations, as before.
+  List<({int number, List<PulseRecord> records, int tag, List<TlogBearing> bearings})>
+      get _roseSources {
+    final f = _flight;
+    if (f == null) return const [];
+    if (_ticks.keys.isNotEmpty) {
+      return [
+        for (final b in _ticks.resolve(_catalog).found)
+          if (b.rotationPath != null && File(b.rotationPath!).existsSync())
+            (
+              number: int.tryParse(RegExp(r'(\d+)').firstMatch(b.rotationFile ?? '')?.group(1) ?? '') ?? 0,
+              records: _rotationRecords(b.rotationPath!)!,
+              tag: b.tag,
+              bearings: [b.bearing],
+            ),
+      ];
+    }
+    return [
+      for (var i = 0; i < f.rotations.length; i++)
+        (number: i + 1, records: f.rotations[i], tag: f.tag, bearings: f.bearings),
+    ];
   }
 
   Future<void> _clearTicks() async {
@@ -489,11 +525,12 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
   /// one opens that rotation's bearing plot.
   List<Widget> _roseLayers() {
     final f = _flight!;
+    final sources = _roseSources;
     final petals = <Polygon<Object>>[];
-    for (var i = 0; i < f.rotations.length; i++) {
+    for (var i = 0; i < sources.length; i++) {
       final rose = PulseRose.of([
-        for (final p in f.rotations[i])
-          if (p.tagId.round() == f.tag && (!f.confirmedOnly || p.confirmed)) p,
+        for (final p in sources[i].records)
+          if (p.tagId.round() == sources[i].tag && (!f.confirmedOnly || p.confirmed)) p,
       ]);
       if (rose != null) petals.addAll(rose.petals(hitValue: i));
     }
@@ -515,9 +552,10 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
   }
 
   Future<void> _openRotation(int index) async {
-    final f = _flight;
-    if (f == null || index >= f.rotations.length) return;
-    final data = RotationPlotData.of(index + 1, f.rotations[index], f.tag, f.bearings);
+    final sources = _roseSources;
+    if (index >= sources.length) return;
+    final s = sources[index];
+    final data = RotationPlotData.of(s.number, s.records, s.tag, s.bearings);
     if (data == null) return;
     await showRotationSheet(context, data);
   }

@@ -50,7 +50,7 @@ class BearingKey {
 
 /// One on-board bearing in the catalog, with where it came from.
 class CatalogBearing {
-  CatalogBearing({required this.folder, required this.bearing, this.rotationFile});
+  CatalogBearing({required this.folder, required this.bearing, this.rotationFile, this.rotationPath});
 
   /// The session folder's name (FlightFolder.name).
   final String folder;
@@ -59,6 +59,9 @@ class CatalogBearing {
   /// The Rotation-N.csv whose collection id is this bearing's, when the
   /// folder holds it.
   final String? rotationFile;
+
+  /// That file's full path, to draw its pulse rose from any session.
+  final String? rotationPath;
 
   BearingKey get key => BearingKey(folder, bearing.tagId, bearing.utc.millisecondsSinceEpoch);
   int get tag => bearing.tagId;
@@ -79,12 +82,12 @@ abstract final class BearingCatalog {
           if (e.path.toLowerCase().endsWith('.tlog')) e,
       ];
       if (tlogs.isEmpty) continue;
-      final rotations = <int, String>{};
+      final rotations = <int, File>{};
       for (final r in f.rotationLogs) {
         try {
           final read = PulseLogReader.readBytes(r.readAsBytesSync());
           final c = read.records.isEmpty ? double.nan : read.records.first.collectionId;
-          if (c.isFinite) rotations[c.round()] = r.uri.pathSegments.last;
+          if (c.isFinite) rotations[c.round()] = r;
         } catch (_) {
           // Not readable: no rotation named for its bearing.
         }
@@ -97,7 +100,8 @@ abstract final class BearingCatalog {
           out.add(CatalogBearing(
             folder: f.name,
             bearing: b,
-            rotationFile: rotations[b.collectionId],
+            rotationFile: rotations[b.collectionId]?.uri.pathSegments.last,
+            rotationPath: rotations[b.collectionId]?.path,
           ));
         }
       }

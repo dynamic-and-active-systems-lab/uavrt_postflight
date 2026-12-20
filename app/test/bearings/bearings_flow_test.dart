@@ -6,6 +6,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uavrt_field_review/features/bearings/ticked_bearings.dart';
@@ -159,5 +160,62 @@ void main() {
     await settle(tester);
     expect(find.textContaining(FlightLibrary.singleFilesPrefix), findsWidgets);
     expect(find.textContaining('Copied 1 log into'), findsWidgets);
+  });
+
+  testWidgets('every ticked bearing draws its rose, from any session', (tester) async {
+    // Two sessions (the simulated one, copied under a later name), one
+    // folder picked above them: Michael's case, two bearings from each.
+    const later = 'TagTracker-Session-2026-12-18-23-10-00-000';
+    final parent = Directory('${tmp.path}/Logs')..createSync();
+    final a = _stage(parent);
+    final b = Directory('${parent.path}/$later')..createSync();
+    for (final f in a.listSync().whereType<File>()) {
+      f.copySync('${b.path}/${f.uri.pathSegments.last}');
+    }
+    await tester.binding.setSurfaceSize(const Size(1100, 1600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    LogSources.instance = _Sources(parent);
+    await openFolder(tester);
+    // Open the earlier session: its rotations are the roses before ticking.
+    await tester.tap(find.text(_session));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+
+    int petals() {
+      final layer = find.byKey(const ValueKey('pulse-roses'));
+      if (layer.evaluate().isEmpty) return 0;
+      return (tester.widget(layer) as PolygonLayer).polygons.length;
+    }
+
+    // Nothing ticked: the open session's two rotations.
+    final open = petals();
+    expect(open, greaterThan(0));
+
+    // Tick both rotations in both sessions.
+    await tester.tap(find.byTooltip('Flights'));
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    for (final folder in [later, _session]) {
+      // Bring the folder into view first: the list builds what is on screen.
+      await tester.ensureVisible(find.byKey(ValueKey('flights-caret-$folder')));
+      await tester.pump();
+      final r1 = find.byKey(ValueKey('flights-tick-$folder/Rotation-1.csv'));
+      if (r1.evaluate().isEmpty) {
+        await tester.tap(find.byKey(ValueKey('flights-caret-$folder')));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      for (final r in ['Rotation-1.csv', 'Rotation-2.csv']) {
+        final box = find.byKey(ValueKey('flights-tick-$folder/$r'));
+        await tester.ensureVisible(box);
+        await tester.tap(box);
+        await tester.pump();
+      }
+    }
+    await tester.pageBack();
+    await settle(tester);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('4 bearings ticked'), findsOneWidget);
+    // Four roses: the other session's two as well as the open one's.
+    expect(petals(), 2 * open);
   });
 }
