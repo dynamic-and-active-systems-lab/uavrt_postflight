@@ -930,24 +930,35 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                     ],
                     FlightTagPill(view: _flight!, onTap: _openFlightSheet),
                     const SizedBox(height: 8),
-                    if ((_signalColors ?? _flight!.colorRange) != null) ...[
-                      SnrLegend(
-                          range: (_signalColors ?? _flight!.colorRange)!,
-                          property: _flight!.colorBy),
-                      const SizedBox(height: 8),
-                    ],
-                    if (_flight!.showPath) ...[
-                      FlightPathLabel(view: _flight!),
-                      const SizedBox(height: 8),
-                    ],
-                    if (_metres) ...[
-                      const MapGlassPill(
-                        key: ValueKey('metres-label'),
-                        child: Text('x east, y north, metres from takeoff (the first position)',
-                            style: TextStyle(fontSize: NewLook.mapReadoutTextSize)),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
+                    // The legend: the color bar, and under it the path and
+                    // metres labels wrapped to its width.
+                    Builder(builder: (context) {
+                      final range = _signalColors ?? _flight!.colorRange;
+                      final rest = <Widget>[
+                        if (_flight!.showPath) FlightPathLabel(view: _flight!),
+                        if (_metres)
+                          const MapGlassPill(
+                            key: ValueKey('metres-label'),
+                            child: Text('Metres from takeoff (x east, y north)',
+                                style: TextStyle(fontSize: NewLook.mapReadoutTextSize)),
+                          ),
+                      ];
+                      if (range == null) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final w in rest) ...[w, const SizedBox(height: 8)],
+                          ],
+                        );
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: LegendColumn(
+                          first: SnrLegend(range: range, property: _flight!.colorBy),
+                          rest: rest,
+                        ),
+                      );
+                    }),
                   ],
                   const TilesNotLoadingBand(
                     bannerKey: ValueKey('map-tiles-not-loading'),
@@ -1007,7 +1018,7 @@ class _FieldMapScreenState extends State<FieldMapScreen> with WidgetsBindingObse
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: 420),
                         child: strongestCard(
-                            _signal!, _flight!.tag, _signalSetting.floorDb,
+                            _signal!, _flight!.tag,
                             onClose: () => setState(() => _strongestCard = false)),
                       ),
                     ),

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -237,13 +238,20 @@ class FlightView {
       ? telemetry!.relAlts
       : [for (final r in flight.read.records) r.altRel];
 
-  /// What the screen says about the path.
+  /// What the map's legend says about the path: short (Michael,
+  /// 2026-12-20: the long reason took up the screen).
   String get pathLabel {
     if (pathIsTelemetry) return 'Flight path from ${telemetry!.file}';
+    final t = telemetry;
+    if (t == null || t.why == null) return 'Flight path from pulses';
+    if (t.file == null) return 'Flight path from pulses (no log file)';
+    return 'Flight path from pulses (log file not usable)';
+  }
+
+  /// The longer reason, for the flight sheet.
+  String get pathDetail {
     final why = telemetry?.why;
-    return why == null
-        ? 'Flight path from the pulse positions'
-        : 'Flight path from the pulse positions ($why)';
+    return why == null || pathIsTelemetry ? pathLabel : '$pathLabel: $why';
   }
 
   /// [tag]'s pulses, confirmed only when [confirmedOnly], before the time
@@ -463,6 +471,48 @@ class SnrLegend extends StatelessWidget {
   }
 }
 
+/// A legend: [first] (the color bar) at its own width, and [rest] under
+/// it, wrapped to that width (Michael, 2026-12-20: no wider than the
+/// color bar).
+class LegendColumn extends StatelessWidget {
+  const LegendColumn({super.key, required this.first, required this.rest, this.gap = 8});
+
+  final Widget first;
+  final List<Widget> rest;
+  final double gap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (rest.isEmpty) return first;
+    return IntrinsicWidth(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          first,
+          for (final w in rest) ...[SizedBox(height: gap), _NoWidthOfItsOwn(child: w)],
+        ],
+      ),
+    );
+  }
+}
+
+/// Reports no width of its own when the column asks, so the column is as
+/// wide as the color bar and this child wraps to it.
+class _NoWidthOfItsOwn extends SingleChildRenderObjectWidget {
+  const _NoWidthOfItsOwn({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderNoWidth();
+}
+
+class _RenderNoWidth extends RenderProxyBox {
+  @override
+  double computeMinIntrinsicWidth(double height) => 0;
+  @override
+  double computeMaxIntrinsicWidth(double height) => 0;
+}
+
 /// The sheet behind the tag pill: the flight, its tags with their pulse
 /// counts, and whether unconfirmed pulses are drawn too. Returns the new
 /// view, or null when nothing changed.
@@ -519,7 +569,7 @@ Future<FlightView?> showFlightSheet(BuildContext context, FlightView view) {
                 key: const ValueKey('flight-show-path'),
                 dense: true,
                 title: const Text('Show the flight path'),
-                subtitle: Text(current.pathLabel),
+                subtitle: Text(current.pathDetail),
                 value: current.showPath,
                 onChanged: (v) =>
                     setSheet(() => current = current.copyWith(showPath: v)),
@@ -574,7 +624,7 @@ class FlightPathLabel extends StatelessWidget {
             Flexible(
               child: Text(
                 view.pathLabel,
-                overflow: TextOverflow.ellipsis,
+                softWrap: true,
                 style: const TextStyle(fontSize: NewLook.mapReadoutTextSize),
               ),
             ),

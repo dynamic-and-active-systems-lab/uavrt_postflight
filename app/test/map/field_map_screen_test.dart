@@ -140,7 +140,10 @@ void main() {
 
     // No sidecar here, so the path is the pulse positions, and it says so.
     expect(find.byKey(const ValueKey('flight-path-label')), findsOneWidget);
-    expect(find.textContaining('from the pulse positions'), findsWidgets);
+    expect(find.text('Flight path from pulses (no log file)'), findsOneWidget);
+    // Wrapped to the color bar: the label is no wider than the legend.
+    expect(tester.getSize(find.byKey(const ValueKey('flight-path-label'))).width,
+        lessThanOrEqualTo(tester.getSize(find.byKey(const ValueKey('flight-snr-legend'))).width + 0.5));
 
     // The flight path switch: off hides the path and only the path.
     await tester.tap(find.byKey(const ValueKey('flight-tag-pill')));

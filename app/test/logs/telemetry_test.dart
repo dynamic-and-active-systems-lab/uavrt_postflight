@@ -207,7 +207,7 @@ void main() {
       final telemetry = await TelemetryPath.forLog(f, f.pulseLogs.single);
       var view = FlightView(flight: opened, tag: 7);
       expect(view.pathIsTelemetry, isFalse);
-      expect(view.pathLabel, 'Flight path from the pulse positions');
+      expect(view.pathLabel, 'Flight path from pulses');
       view = view.copyWith(telemetry: telemetry);
       expect(view.pathIsTelemetry, isTrue);
       expect(view.track, telemetry.points);

@@ -96,6 +96,9 @@ void main() {
     for (final f in await library.list()) {
       await library.delete(f);
     }
+    // No ticked bearings from another test.
+    final ticks = File('${Platform.environment['HOME']}/tmp/test-flight-library/ticked_bearings.json');
+    if (ticks.existsSync()) ticks.deleteSync();
     // No log folder from another test: only the folders picked here.
     await LogRootStore.save(null);
     LogRootSync.instance = LogRootSync();

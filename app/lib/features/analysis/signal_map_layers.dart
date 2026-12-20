@@ -372,51 +372,22 @@ String compassName(double deg) =>
 String _ll6(double lat, double lon) =>
     '${lat.toStringAsFixed(6)}, ${lon.toStringAsFixed(6)}';
 
-/// The card for the strongest signal: where, how strong, the flags, the
-/// other lobes, and that it is not the tag position.
-InfoCard strongestCard(SignalMap m, int tag, double floorDb,
-    {required VoidCallback onClose}) {
+/// The card for the strongest signal: where, and how strong against the
+/// rest of the map and the other lobes. Nothing else (Michael, 2026-12-20:
+/// "Just the position and the numbers about the strength relative to the
+/// others").
+InfoCard strongestCard(SignalMap m, int tag, {required VoidCallback onClose}) {
   final p = m.strongest!;
-  // Where the peak lies from the middle of the selection: the way to fly
-  // when it is on the edge of the flown area.
-  final g = m.grid!;
-  var sx = 0.0, sy = 0.0, n = 0;
-  for (var r = 0; r < g.ny; r++) {
-    for (var c = 0; c < g.nx; c++) {
-      if (g.at(r, c).isFinite) {
-        sx += g.xs[c];
-        sy += g.ys[r];
-        n++;
-      }
-    }
-  }
-  final fromCentre = n == 0
-      ? double.nan
-      : (math.atan2(p.x - sx / n, p.y - sy / n) * 180 / math.pi + 360) % 360;
-  final floor = signalFloor(g, floorDb);
   return InfoCard(
     key: const ValueKey('strongest-card'),
     title: 'Strongest signal · tag $tag',
     lines: [
       _ll6(p.lat, p.lon),
-      '${p.value.toStringAsFixed(1)} dB, ${m.contrastDb.toStringAsFixed(1)} dB '
-          'above the map\'s median · ${m.selected.length} pulses',
-      if (m.weak)
-        'Weak: the peak is less than ${weakContrastDb.round()} dB above the '
-            'rest of the map, so it means little. The tag may only have been '
-            'heard near the noise.',
-      if (p.onEdge)
-        'On the edge of the flown area: the signal was still rising toward '
-            'the ${compassName(fromCentre)}. Fly further that way.',
+      '${p.value.toStringAsFixed(1)} dB · ${m.contrastDb.toStringAsFixed(1)} dB above the median',
       for (final q in m.peaks.skip(1))
         'Lobe ${q.rank + 1}: ${q.belowDb.toStringAsFixed(1)} dB weaker, '
-            '${q.distanceM.round()} m ${compassName(q.bearingDeg)}'
-            '${q.onEdge ? ', on the edge' : ''}'
-            '${q.value < floor.levelDb ? ', below the floor' : ''}.',
-      'Showing ${(floor.coverage * 100).round()}% of the map: within '
-          '${floorDb.round()} dB of the peak.',
+            '${q.distanceM.round()} m ${compassName(q.bearingDeg)}',
     ],
-    note: caveat,
     copyText: _ll6(p.lat, p.lon),
     onClose: onClose,
   );

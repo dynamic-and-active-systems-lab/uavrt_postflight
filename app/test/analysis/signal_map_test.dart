@@ -202,7 +202,10 @@ void main() {
     await tester.pump();
     expect(find.byKey(const ValueKey('strongest-card')), findsOneWidget);
     expect(find.textContaining('Strongest signal · tag 42'), findsOneWidget);
-    expect(find.textContaining('not where the tag is'), findsOneWidget);
+    // Just where, and how strong against the rest: no explanations.
+    expect(find.textContaining('dB above the median'), findsOneWidget);
+    expect(find.textContaining('not where the tag is'), findsNothing);
+    expect(find.textContaining('Showing'), findsNothing);
 
     // The local x, y metres view: the grid in place of the basemap, the
     // flight still drawn; and back.

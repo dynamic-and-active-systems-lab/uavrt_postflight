@@ -35,9 +35,12 @@ abstract final class BearingStyle {
   static const double rayMeters = 2000;
   static const double wedgeHalfWidthDeg = 12;
 
-  /// Orange, as TriTrack's bearings are (its selected-point pin's notes:
-  /// "a bearing (orange)"); apart from the pulses' colors and the blue path.
-  static const Color ray = Color(0xFFF97316);
+  /// Electric cyan, translucent where it fills (Michael, 2026-12-20: not
+  /// orange, "something more like a green or blue. Translucent electric
+  /// colors"). Cyan, not green: the signal map and the pulses are drawn in
+  /// viridis, whose greens a green bearing wedge disappears into. Brighter
+  /// and greener than the sky-blue flight path.
+  static const Color ray = Color(0xFF00E5FF);
   static const Color estimate = Color(0xFF7C3AED);
 }
 
@@ -110,7 +113,7 @@ List<Widget> bearingLayers(
                   LatLng(g.latitude, g.longitude),
               ],
               color: BearingStyle.ray.withValues(alpha: 0.18),
-              borderColor: BearingStyle.ray.withValues(alpha: 0.45),
+              borderColor: BearingStyle.ray.withValues(alpha: 0.7),
               borderStrokeWidth: 0.5,
             ),
         ],
@@ -338,8 +341,8 @@ class PulseRose {
           ))
             LatLng(g.latitude, g.longitude),
         ],
-        color: BearingStyle.ray.withValues(alpha: 0.25 + 0.4 * frac),
-        borderColor: Colors.white.withValues(alpha: 0.8),
+        color: BearingStyle.ray.withValues(alpha: 0.2 + 0.25 * frac),
+        borderColor: BearingStyle.ray,
         borderStrokeWidth: 1,
         hitValue: hitValue,
       ));
