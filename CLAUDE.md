@@ -10,6 +10,25 @@ Everything here is toolbox-free: base MATLAB only. That is deliberate — see
 
 ---
 
+## Rule: keep README.md current (Michael, 2026-12-20)
+
+`README.md` is the public description of this repository. Update it **in the same commit** as any
+change that adds, removes or changes:
+
+- a user-visible feature of the app, the MATLAB plotter or the Python port;
+- a supported platform, or how far a platform has been tested;
+- the build, signing or install steps;
+- the files or formats the tools read.
+
+When a change alters a screen that a README screenshot shows, regenerate that screenshot in the
+same commit, from simulated or made-up data only. The screenshots live in `DOCS/images/`. They come
+from the on-Mac picture tests, `app/integration_test/signal_map_test.dart` and
+`ticked_bearings_test.dart`, which save PNGs in the app's Caches folder. Compress each one to a
+256-color PNG before committing it. Never use a real flight, a real tag position or the private
+known positions, and keep the basemap attribution visible.
+
+---
+
 ## Active work: the field review feature
 
 If you were pointed at `FIELD_REVIEW.md`, it lives one level up in the hub repository:

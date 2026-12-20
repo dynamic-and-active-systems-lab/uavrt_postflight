@@ -1,89 +1,185 @@
 # uavrt_postflight
 
-Post-flight analysis tools for the UAV-RT wildlife radio-telemetry system.
+Post-flight review for the UAV-RT wildlife radio-telemetry system. After the tracking drone lands,
+these tools read the logs the ground station wrote. They map where the tag's signal was strongest,
+draw the drone's on-board bearings to the tag, and estimate where the tag is.
 
-Reads a pulse log recorded during a flight, plots received signal strength across the search area, estimates a bearing to the tag, and exports a KMZ for Google Earth.
+The main tool is the **UAV-RT Field Review app**, written in Flutter for Android, macOS and iOS. It
+is meant to be used in the field, on the ground-station controller or a laptop, minutes after a
+flight. The repository also keeps the original MATLAB plotter and its Python port. The Python port
+is the reference the app's numbers are checked against.
 
-Developed under NSF awards [1556417](https://www.nsf.gov/awardsearch/show-award?AWD_ID=1556417) and [2104570](https://www.nsf.gov/awardsearch/show-award?AWD_ID=2104570).
+The tools are for the people who fly UAV-RT searches: wildlife biologists, field technicians and
+the lab that builds the system. They were developed under NSF awards
+[1556417](https://www.nsf.gov/awardsearch/show-award?AWD_ID=1556417) and
+[2104570](https://www.nsf.gov/awardsearch/show-award?AWD_ID=2104570).
 
-## Where this sits
+Every screenshot here comes from simulated or made-up flights near Northern Arizona University in
+Flagstaff, not from a real animal.
+
+## Screenshots
+
+**A survey flight.** Each dot is a received pulse, colored by signal strength. The shaded surface
+is the signal map, interpolated between pulses. The red marker is where the signal was strongest.
+The legend gives the color scale and says where the flight path came from.
+
+![Survey flight: pulses colored by signal strength, the signal map and the strongest-signal marker](DOCS/images/survey-signal-map.png)
+
+**Bearings from rotations.** The drone spins in place to take a bearing. Each bearing is drawn as
+a cyan line with a shaded wedge, and a rose at its start shows signal strength by heading. Where
+two or more bearings cross, the app estimates the tag position. Here two bearings from a simulated
+session put the estimate 2 m from the simulated transmitter.
+
+![Two ticked bearings, their pulse roses and the position estimate](DOCS/images/bearings-ticked.png)
+
+**The Flights list.** Each TagTracker session folder lists its pulse logs and its rotation files.
+Tapping a file opens it on the map. The tick box beside a rotation adds its bearing to the
+estimate, and ticks can come from different sessions.
+
+![The Flights list with one session folder and two ticked rotations](DOCS/images/flights-list.png)
+
+**One rotation's plot.** Tapping a rose opens that rotation's signal strength at each heading,
+with the bearing the drone reported.
+
+![A rotation's polar plot of signal strength by heading](DOCS/images/rotation-plot.png)
+
+## What the app does
+
+- **Signal map for survey flights.** It interpolates signal strength between pulses and marks the
+  strongest-signal position and any other peaks, numbered by strength. The strongest-signal
+  position is where the signal peaked, not where the tag is.
+- **Selection by time and altitude.** Sliders in a panel at the bottom of the map choose which
+  pulses count. "Cruise only" keeps the working-height part of the flight and drops the climb and
+  descent. A signal-strength floor hides weak areas without moving the peak.
+- **Color by property.** Pulses can be colored by signal strength, detection score, time or
+  altitude.
+- **On-board bearings.** Bearings come from the `BEARING_RESULT` messages in the telemetry log, one
+  for each rotation. You choose which to combine by ticking rotation files in Flights, across
+  sessions if needed. With nothing ticked, the map shows the open session's bearings.
+- **Position estimate.** It uses the pairwise intersections and Lenth's maximum-likelihood
+  estimate. With three or more bearings it also draws a 95% error ellipse.
+- **Surface-slope bearing (experimental).** A bearing taken from the slope of the signal map.
+  It is unreliable where nearby terrain shapes the signal, and it is not an on-board bearing.
+- **Known tag position.** For tests, you can record where a tag really was and compare it with
+  the strongest signal and the estimate. A long press on the map shows that point's position with
+  Copy. Saving it as a known tag position is a separate, deliberate step, and the latitude and
+  longitude can be typed in. The marker has Edit and Delete.
+- **Offline maps.** You can save map areas with satellite or terrain imagery and elevation data for
+  use without a network.
+- **Export.** It exports a KMZ for Google Earth (pulses, signal map and contours) and shares a map
+  point as GPX or coordinates.
+- **Local metres view.** It can show positions as x east and y north in metres from takeoff,
+  instead of on a basemap.
+- **Following the log folder.** The app can watch TagTracker's log folder and copy new flights in
+  as they arrive. This is used on Android and macOS; on iOS it is built but untested.
+
+## What it reads
+
+The app reads the files TagTracker, the ground-station software, writes on the controller:
+
+- `Pulse-<time>.csv`: the pulses heard during a connection, with positions. Every TagTracker
+  header variant since 2023 is read, including the headerless one.
+- `Rotation-<N>.csv`: the pulses from one rotation.
+- `Pulse-<time>.json`: a sidecar naming the telemetry log for that pulse log.
+- `*.tlog`: the MAVLink telemetry log. It gives the flight path and the on-board bearings.
+
+TagTracker keeps a session's files together in one `TagTracker-Session-<time>/` folder. You can open
+a whole session folder, or single files from anywhere. The app does not read the logs written on
+the drone's own computer.
+
+## Platforms and installing
+
+| Platform | Status |
+|---|---|
+| Android | Built and run on the SIYI UniRC 7 Pro controller. Release APKs are signed with the project's own key; the copy on the controller so far is a debug build. |
+| macOS | Built and used. There is no packaged release yet; build it from source. |
+| iOS | Builds, but has not yet been installed or tested on a device. |
+
+To install on Android, copy the APK to the device and open it. An APK signed with the release key
+cannot replace one signed with a debug key, so uninstall a debug build first.
+
+## Building from source
+
+You need Flutter 3.47 or later (Dart 3.13), and for each platform its usual toolchain: Android
+Studio's SDK, or Xcode.
+
+```bash
+cd app
+flutter pub get
+flutter test
+flutter build apk --release \
+  --dart-define-from-file=<path>/esri_key.json \
+  --dart-define-from-file=<path>/maptiler_key.json
+flutter build macos --release \
+  --dart-define-from-file=<path>/esri_key.json \
+  --dart-define-from-file=<path>/maptiler_key.json
+```
+
+**Map keys.** The basemaps need an Esri key and a MapTiler key. Each key file is a small JSON file
+of the form `{"ESRI_KEY": "…"}` or `{"MAPTILER_KEY": "…"}`, passed with `--dart-define-from-file`.
+Keep the key files outside the repository and never commit them. Without the keys, the app still
+builds and reads logs, but the basemaps do not load.
+
+**Android signing.** `android/app/build.gradle.kts` reads a key-properties file. It finds it at the
+path in `UAVRT_FIELD_REVIEW_KEY_PROPERTIES` (an environment variable or Gradle property), or in the
+lab's private folder beside this repository. Without one, a release build is signed with the debug
+key and Gradle prints a warning. Keep a backup of the keystore: without it, no later build can
+update an installed copy.
+
+The integration tests in `app/integration_test/` run on a Mac with `flutter test integration_test
+-d macos` and save screenshots. They use their own flight library, not the user's.
+
+## Repository layout
 
 ```
-TagTracker (GCS)  ──writes──>  Pulse-<timestamp>.csv
-                               Rotation-<N>.csv
-                                     │
-                                     ▼
-                            uavrt_postflight
-                                     │
-                         plots • bearing • KMZ
+app/       the field review app (Flutter): lib/, unit and widget tests in test/,
+           on-device tests in integration_test/, fixture generators in tool/
+python/    the Python port and the reference for the app's analysis
+matlab/    the original MATLAB plotter
+DOCS/      the user guide source, its figure scripts, and these screenshots (DOCS/images/)
 ```
 
-The detection side of the system lives in [`uavrt_detection`](https://github.com/dynamic-and-active-systems-lab/uavrt_detection) and [`MavlinkTagController2`](https://github.com/DonLakeFlyer/MavlinkTagController2); the ground station is [`TagTracker`](https://github.com/DonLakeFlyer/TagTracker). This repository picks up after the aircraft lands.
+## Data policy
 
-## Two implementations
+No real animal or tag data is kept in this repository. That covers logs, positions and
+screenshots. Test fixtures are simulated or made up, placed near Northern Arizona University in
+Flagstaff, and generated by the scripts in `app/tool/`. Real flights stay with the lab. The known
+tag positions used to validate the analysis are read from a private file outside the repository
+(`python/known_positions.py`). The repository's history before 2026-12-18, the built user guide and
+the field-review prototype report show real flights and are kept in a private repository.
 
-The same tool exists twice: the original MATLAB application and a Python port. **Both are maintained. Neither is deprecated.**
+## The Python reference and parity tests
 
-| | `matlab/` | `python/` |
-|---|---|---|
-| Run it | `clear classes; pulseplotter2` | `python pulseplotter.py` |
-| Needs | MATLAB (base install, no toolboxes) | Python 3.8+, numpy, matplotlib |
-| Licence cost | MATLAB licence required | none |
-| GUI | App Designer / `uifigure` | tkinter + matplotlib |
-| Automated tests | `check_layout.py` (layout declarations only) | `test_core.py`, `test_gui.py`, `test_layout.py` |
-| Also contains | `MONOPOLE_SCAN_MAPPING.m`, an antenna-pattern analysis script | — |
+The app's analysis is a Dart port of `python/analysis.py` and `python/fieldreview.py`:
 
-**Which to use.** If you have MATLAB and are already working in it, `matlab/` is the original and the one the PI uses. If you do not have a MATLAB licence — which is most field collaborators, and most people who find this repository — `python/` gives you the whole tool for free.
+- selection
+- smoothing
+- grid spacing
+- triangulation
+- peaks and lobes
+- the signal floor
+- the gradient bearing
+- contours
+- the KMZ writer
 
-**Why both exist.** The MATLAB version was written first and carries the project's history. The Python port removes the licence as a barrier to adoption, which matters for an open-source instrument intended for wildlife biologists rather than engineering labs. Keeping both is a deliberate cost: a change to the analysis has to be made twice, or it diverges.
+The scripts in `app/tool/` run the Python on made-up logs and save its results as JSON fixtures, and
+the Dart tests check the app against them. A change to the analysis goes into the Python first,
+then the fixtures are regenerated and the Dart is changed to match.
 
-**They are meant to agree.** Same inputs, same outputs, same numbers. If you find a case where they disagree, that is a bug in one of them — please report it with the pulse log that shows it.
+Pulses logged at exactly the same position are merged into one point at their mean signal strength
+before the surface is built, in both versions.
 
-### Feature parity
+## The MATLAB and Python plotters
 
-Verified by source comparison on 2026-09-02. The Python port implements every control and feature of `pulseplotter2.m`:
-
-- Load any TagTracker pulse log, all four header variants, rotation records rejected
-- Tag selection; axis modes `x, y` and `Lon, Lat`; properties `SNR`, `STFT Score`, `Time`, `Altitude (m)`
-- Value and Divergence plot modes
-- Grid resolution and smoothing window
-- Time-range and SNR-range filters, with the time range opening on the flight proper:
-  takeoff and landing are deselected on load, but stay within the slider's limits
-- Takeoff elevation
-- Optional known-tag marker at a given latitude/longitude
-- Three saved bearing slots plus Off, with save and clear
-- Gradient bearing estimate reporting bearing, confidence and spread
-- KMZ export: styles declared once and referenced by `styleUrl`, marker icon packaged inside the archive, interpolated surface as a GroundOverlay raster, contour lines in a separate folder switched off by default
-
-Both windows use the same arrangement: a fixed-width control column on the left,
-divided into **Data selection**, **Surface**, **Tag position** and **Bearing**,
-and the plot with its two range sliders on the right. Both columns scroll rather
-than hiding controls when the window is too short, and both resize without any
-control being clipped or drawn over another.
-
-Differences, none of them functional gaps in the port:
-
-- `MONOPOLE_SCAN_MAPPING.m` is MATLAB-only. It is a standalone antenna-pattern analysis script, not part of the plotter.
-- `matlab/` ships the app twice — `pulseplotter2.m` and `pulseplotter.mlapp` — which is a MATLAB packaging quirk, not a second implementation. As of the 2026-09-02 layout rework the two are no longer identical: `pulseplotter2.m` builds its window from nested `uigridlayout` containers, the `.mlapp` still carries App Designer's absolute `Position` vectors. `pulseplotter2.m` is the one to run. See `CLAUDE.md`.
-- The Python version has automated tests; the MATLAB version has only
-  `check_layout.py`, which checks the window's grid declarations and nothing else.
-- Neither has been checked numerically against the other on a shared pulse log. The port was verified by reading both sources, and the Python tests assert MATLAB semantics for things like `movmean`, but no side-by-side run on real data has been done. That is the obvious next step, and until it is done "same numbers" is an intention rather than a measurement.
-
-## Requirements
-
-MATLAB, base install only — **no toolboxes**. That is deliberate: the app runs on a bare MATLAB, and the numeric core is plain arithmetic and string building so it ports cleanly to other platforms.
-
-Previously required and now removed: Automated Driving Toolbox (`latlon2local`/`local2latlon`), Mapping Toolbox (`wrapTo360`), Statistics Toolbox (`nanmean`), and a third-party KML toolbox.
-
-## Quick start
+Before the app, post-flight review was a desktop plotter: `matlab/pulseplotter2.m`, and its Python
+port `python/pulseplotter.py`. Both load one pulse log and plot signal strength. They estimate a
+gradient bearing and export a KMZ.
 
 ```matlab
 cd matlab
-clear classes        % MATLAB caches classdefs - do not skip after an edit
+clear classes        % MATLAB caches classdefs; do not skip after an edit
 pulseplotter2
 ```
-
-or, with no MATLAB licence:
 
 ```bash
 cd python
@@ -92,93 +188,50 @@ pip install -r requirements.txt
 python pulseplotter.py
 ```
 
-**Load Data** → choose a `Pulse-*.csv` → **Export KML** writes a `.kmz`.
+The MATLAB version needs only a base MATLAB install, with no toolboxes. The Python version needs
+Python 3.8 or later, numpy and matplotlib. `python/README.md` covers the Python install. The user
+guide source is `DOCS/pulseplotter-guide.tex`. `make -C DOCS all` builds it from your own copy of the
+logs.
 
-## Documentation
+### Pulse log formats
 
-The user guide, `DOCS/pulseplotter-guide.tex`, is the place to start: an overview covering
-installation for both implementations, a worked example, a control reference, and the mathematics
-of the bearing estimator with its failure modes.
+TagTracker has shipped four header variants of the pulse log, one of them with no header at all. In
+every variant the first 16 fields of a pulse record come in the same order, with columns 14, 15 and
+16 holding latitude, longitude and altitude. So every reader here (`readpulsetable.m`,
+`readpulsetable.py`, and the app's `pulse_log_reader.dart`) parses by position and ignores the
+header names. The readers also skip the 4-field rotation start and stop records that the full pulse
+log mixes in among the pulses.
 
-**No real animal or tag data is kept in this repository** (since 2026-12-18). The guide's figures
-come from real flights, so the built guide (`pulseplotter-guide.pdf`), its figures, the field-review
-prototype report (`fieldreview-prototype.pdf`, with its validation figures and tables) and the
-app's own screenshots are not here. They are in the private repository `dynamic-and-active-systems-lab/uavrt_postflight_old`, which also holds this
-repository's history before 2026-12-18. To rebuild the guide from your own copy of the logs, run
-`make -C DOCS all`; the figures it writes to `DOCS/figures/` are ignored by git. The known tag
-positions the validation checks against are read from a private file outside the repository
-(`python/known_positions.py`).
+### Gradient bearing
 
-## Contents
+The gradient of the interpolated signal surface points toward stronger signal. The estimator takes
+the magnitude-weighted circular mean of the gradient directions inside the flown area. It reports:
 
-```
-DOCS/      user guide source and the scripts that draw its figures
-app/       the field review app (Flutter): Android, iOS and macOS
-matlab/    the original MATLAB application
-python/    the Python port
-```
+- the bearing, in compass degrees
+- a confidence from 0 to 1, where 1 means every cell agrees
+- a spread, the circular standard deviation
 
-### `matlab/`
+It is exact on synthetic fields. It is known to fail where terrain near the drone shapes the
+signal, so treat it as experimental. The app labels it that way.
 
-| File | Purpose |
-|---|---|
-| `pulseplotter2.m` | The application. Run this one. |
-| `pulseplotter.mlapp` | App Designer package. Same analysis code, **older layout** - see the note below. |
-| `readpulsetable.m` | Reads any TagTracker pulse-log variant into a stable table. |
-| `kmzwrite.m` | Writes the KMZ. |
-| `geo2enu.m` / `enu2geo.m` | Geodetic ↔ local ENU conversion. |
-| `MONOPOLE_SCAN_MAPPING.m` | Standalone antenna-pattern analysis script sharing the same helpers. |
-| `check_layout.py` | Checks the app's grid layout declarations without needing MATLAB. |
+### KMZ output
 
-The four helper functions must sit alongside the app — it calls them by name. Moving the `.mlapp` on its own, or packaging it as a MATLAB App, breaks it unless the helpers come too.
+Styles are declared once and the marker icon is packed inside the archive, so an export opens with
+no network connection. The signal surface is a GroundOverlay image, and contour lines are in a
+separate folder that is off by default.
 
-### `python/`
+### Geodesy
 
-| File | Purpose |
-|---|---|
-| `pulseplotter.py` | The application. Run this one. |
-| `readpulsetable.py` | Pulse-log reader, same four variants. |
-| `kmzwrite.py` | KMZ writer. |
-| `geodesy.py` | Geodetic ↔ local ENU conversion. |
-| `analysis.py` | Gridding, smoothing, gradient bearing, divergence. |
-| `test_core.py` / `test_gui.py` | Automated tests. |
-| `test_layout.py` | Layout audit: nothing clipped or overlapping at any window size. |
+Local positions use a flat-earth approximation with the WGS84 radii at the reference latitude. It
+agrees with a rigorous ECEF transform to under 5 cm over a 1 km box, checked from −37° to +54°
+latitude.
 
-See `python/README.md` for install and virtual-environment guidance.
+## For contributors
 
-## Pulse log formats
-
-TagTracker has shipped four header variants of the same file, including one 2023 build with no header at all. In every variant the first 16 fields of a pulse record appear in the same order, with columns 14/15/16 being latitude, longitude and altitude, so `readpulsetable` parses **positionally** and ignores the header names.
-
-It also handles two things `readtable` gets wrong: the leading `#` on the header line, and the 4-field rotation start/stop records interleaved among the pulse records — which `readtable` turns into bogus "pulses" carrying a latitude in the `tag_id` column.
-
-Output is a table sorted by `start_time_seconds` with stable column names regardless of source build.
-
-## Bearing estimate
-
-The gradient of the interpolated SNR surface points toward the tag. The estimator takes the magnitude-weighted circular mean of gradient directions, excluding cells outside the convex hull. The magnitude weight cancels the unit-vector normalisation, so the reported **direction** is the plain vector sum of the gradient field — the same as a component average. What the circular form adds is the **confidence**, the length of the summed vector over the sum of the lengths, which a component average has no counterpart for. It reports three numbers, all shown in the plot title:
-
-- **bearing** — compass degrees, 0 = north, clockwise
-- **confidence** — resultant length, 0 to 1; 1 means every cell agrees
-- **spread** — circular standard deviation
-
-> **Not yet validated against ground truth.** The estimator is verified numerically — exact on clean linear fields, 45.00° on a point-source field whose true bearing is 45°, with confidence collapsing as noise rises — but it has not been checked against a flight with a known tag position. Treat bearings as indicative until that is done.
-
-## KMZ output
-
-Styles are declared once and referenced by `styleUrl`, and the marker icon is packaged inside the archive, so exports render **with no network connection** — which matters in the field. The interpolated surface ships as a GroundOverlay raster with transparent NaN cells; contour lines are included in a separate folder, switched off by default.
-
-For reference, the previous third-party-toolbox output inlined a full `<Style>` block into every placemark and pointed each icon at `maps.google.com`: 894 bytes per pulse against 311 now, and 582 KB against 162 KB on a representative export.
-
-## Geodesy
-
-A flat-earth approximation using WGS84 meridional and normal radii at the reference latitude — the same approach as `latlon2local`, with the same argument order, so it is a drop-in replacement. Agreement with a rigorous ECEF-based ENU transform is under 5 cm over a 1 km box, checked from −37° to +54° latitude.
-
-Because the transform is linear in x and y independently, a rectangular ENU grid maps to an exactly rectangular latitude/longitude box, which is what makes the KML GroundOverlay exact rather than approximate.
-
-## Notes for contributors
-
-`CLAUDE.md` in this directory carries the working notes: editing hazards (App Designer silently reverts external edits to `.mlapp` files), MATLAB path collisions with sibling repositories, verification practice, and open items. Read it before making changes.
+Read `CLAUDE.md` before making changes. It carries the editing hazards (App Designer overwrites
+external edits to `.mlapp` files, MATLAB caches classes) and the working notes. Any change to what
+the app does, how it is built or installed, or what it reads must update this README in the same
+commit, as `CLAUDE.md` describes.
 
 ## License
 
